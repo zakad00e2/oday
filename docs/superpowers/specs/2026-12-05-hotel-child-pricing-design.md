@@ -1,6 +1,6 @@
 # Hotel child pricing and room occupancy
 
-Proposed for approval.
+Approved on 2026-12-05.
 
 ## Outcome
 

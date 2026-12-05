@@ -8,7 +8,8 @@ import DualPriceInputs from "@/components/admin/DualPriceInputs";
 import HotelRoomCalendar from "@/components/admin/HotelRoomCalendar";
 import HotelRoomCapacityDialog from "@/components/admin/HotelRoomCapacityDialog";
 import HotelRoomChildPricingFields from "@/components/admin/HotelRoomChildPricingFields";
-import { hotelChildPricingKeys, normalizeHotelChildRate, pickHotelChildPricing, validateHotelChildPricing, type HotelChildPricing } from "@/lib/hotel-child-pricing";
+import { hotelChildPricingKeys, normalizeHotelChildRate, pickHotelChildPricing, restoreHotelChildPricingDraft,
+  validateHotelChildPricing, type HotelChildPricing } from "@/lib/hotel-child-pricing";
 import { hotelAvailabilityDemo, hotelCalendarEnabled as calendarEnabled } from "@/lib/hotel-availability-service";
 import { demoHotel } from "@/lib/hotel-availability-demo";
 import { isValidPriceInput, hasRetainedEgpPrices } from "@/lib/visitor-pricing";
@@ -563,6 +564,7 @@ export default function AdminHotels() {
   const [mainImageFiles, setMainImageFiles] = useState<Record<string, File>>({});
   const [galleryFiles, setGalleryFiles] = useState<Record<string, File>>({});
   const [modalError, setModalError] = useState<string | null>(null);
+  const [modalNeedsReload, setModalNeedsReload] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [notice, setNotice] = useState<{ tone: "success" | "error"; message: string } | null>(null);
 
@@ -618,6 +620,7 @@ export default function AdminHotels() {
     setMainImagesKey((value) => value + 1);
     setGalleryKey((value) => value + 1);
     setModalError(null);
+    setModalNeedsReload(false);
   };
 
   const openAdd = () => {
@@ -629,6 +632,7 @@ export default function AdminHotels() {
   };
 
   const openEdit = (hotel: Hotel) => {
+    setModalNeedsReload(false);
     setEditing(hotel);
     setForm(cloneHotel(hotel));
     setAmenityInput(emptyAmenityInput);
@@ -831,6 +835,7 @@ export default function AdminHotels() {
   };
 
   const handleSave = async () => {
+    if (isSaving || modalNeedsReload) return;
     setModalError(null);
     const entries = [{ price: form.price, priceEgp: form.priceEgp }, ...form.rooms, ...form.roomAddOns];
     if (entries.some(entry => !isValidPriceInput(entry.price) || !isValidPriceInput(entry.priceEgp))) {
@@ -975,6 +980,15 @@ export default function AdminHotels() {
           return (saved[key] ?? null) === (typeof expected === "string" ? normalizeHotelChildRate(expected) : expected);
         })));
       if (!childPricingRetained) {
+        const rooms = restoreHotelChildPricingDraft(nextHotel.rooms, roomPricingWrites, calendarEnabled);
+        if (!rooms) {
+          setModalNeedsReload(true);
+          setModalError("تم حفظ الفندق ولم يتأكد حفظ الرسوم. أعد فتح الفندق لمراجعة معرّفات الغرف قبل إعادة المحاولة.");
+          return;
+        }
+        resetFormState();
+        setEditing(nextHotel);
+        setForm({ ...cloneHotel(nextHotel), rooms });
         setModalError("لم يؤكد الخادم حفظ رسوم الأطفال. القيم ما زالت في النموذج.");
         return;
       }
@@ -1586,7 +1600,7 @@ export default function AdminHotels() {
             <div className="flex gap-3 mt-6 pt-4 border-t border-[#F3F4F6]">
               <button
                 onClick={handleSave}
-                disabled={isSaving}
+                disabled={isSaving || modalNeedsReload}
                 className="flex flex-1 items-center justify-center gap-2 bg-[#111] py-2.5 rounded-xl text-sm font-medium text-white transition-colors hover:bg-[#333] disabled:cursor-not-allowed disabled:bg-[#6B7280] disabled:hover:bg-[#6B7280]"
               >
                 {isSaving ? (

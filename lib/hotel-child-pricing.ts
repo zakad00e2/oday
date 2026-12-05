@@ -37,3 +37,21 @@ export function validateHotelChildPricing(room: HotelChildPricing & { capacity?:
 export function pickHotelChildPricing({ freeChildCount, extraChildNightlyRate, extraChildNightlyRateEgp }: HotelChildPricing): HotelChildPricing {
   return { freeChildCount, extraChildNightlyRate, extraChildNightlyRateEgp };
 }
+
+type NamedHotelRoom = HotelChildPricing & { id?: string; nameAr: string; nameEn: string };
+
+export function restoreHotelChildPricingDraft<T extends NamedHotelRoom>(
+  savedRooms: T[], pendingRooms: NamedHotelRoom[], requireRoomIds: boolean,
+): T[] | null {
+  const drafts = new Map<T, HotelChildPricing>();
+  for (const draft of pendingRooms) {
+    const matches = savedRooms.filter(room => requireRoomIds && draft.id
+      ? room.id === draft.id
+      : room.nameAr === draft.nameAr && room.nameEn === draft.nameEn);
+    const [room] = matches;
+    if (matches.length !== 1 || (requireRoomIds && !room.id) || drafts.has(room)) return null;
+    drafts.set(room, Object.fromEntries(hotelChildPricingKeys.flatMap(key =>
+      draft[key] === undefined ? [] : [[key, draft[key]]])));
+  }
+  return savedRooms.map(room => drafts.has(room) ? { ...room, ...pickHotelChildPricing(room), ...drafts.get(room) } : room);
+}

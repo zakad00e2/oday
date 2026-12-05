@@ -388,6 +388,16 @@ test("room pricing rejects an allowance above the effective child capacity", () 
   assert.equal(validateHotelChildPricing({ capacity: 2, childCapacity: 0, freeChildCount: 0 }), undefined);
 });
 
+test("a child pricing retry uses the room ID assigned by the accepted save", () => {
+  const { restoreHotelChildPricingDraft } = require("../lib/hotel-child-pricing.ts");
+  const draft = { nameAr: "غرفة عائلية", nameEn: "Family room", freeChildCount: 1, extraChildNightlyRate: "15.00" };
+  const saved = { id: "assigned-room", nameAr: draft.nameAr, nameEn: draft.nameEn, freeChildCount: undefined };
+  assert.deepEqual(restoreHotelChildPricingDraft([saved], [draft], true), [{ ...draft, id: "assigned-room", extraChildNightlyRateEgp: undefined }]);
+  assert.equal(restoreHotelChildPricingDraft([saved, { ...saved, id: "another-room" }], [draft], true), null);
+  assert.equal(restoreHotelChildPricingDraft([{ ...saved, id: undefined }], [draft], true), null);
+  assert.equal(restoreHotelChildPricingDraft([saved], [{ ...draft, id: "stale-room" }], true), null);
+});
+
 test("demo exact quotes apply the free allowance to each room every night", () => {
   const request = { ...stay, adults: 1, children: 2, child_ages: [4, 8] };
   const oneRoom = [{ room_id: "demo-family", quantity: 1 }];
