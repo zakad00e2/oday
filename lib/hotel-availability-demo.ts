@@ -1,7 +1,7 @@
 import type { ApiHotel } from "./hotel-service";
 import { addStayDays, cairoToday, HotelAvailabilityError, missingChildAges, stayIssue, stayNights, STAY_HORIZON,
   type CalendarChange, type CalendarDay, type RatePair, type RoomCalendar, type StayCriteria,
-  type StayRoom, type StayAddon, type StayQuote, type StayOffer, type StayAmount } from "./hotel-stay";
+  type StayRoom, type StayAddon, type StayQuote, type StayOffer, type StayAmount, type StayCalendarPrice, type StayGuests } from "./hotel-stay";
 import { allocateHotelRooms } from "./hotel-room-allocation";
 import { normalizeHotelChildRate } from "./hotel-child-pricing";
 import { getVisitorCurrency, type VisitorCategory } from "./visitor-pricing";
@@ -210,4 +210,30 @@ export function demoSearch(destination: string, stay: StayCriteria, category: Vi
     }
   }
   return { data, meta: { total: 0, page, limit: 20, totalPages: 0 } };
+}
+
+export function demoStayCalendar(hotelId: string, from: string, to: string, guests: StayGuests, category: VisitorCategory, storage = browserStore, today = cairoToday()): StayCalendarPrice[] {
+  if (hotelId !== demoHotel.id) throw new HotelAvailabilityError("Unknown hotel", 404, "NOT_FOUND");
+  const currency = getVisitorCurrency(category)!;
+  const calendars = demoHotel.rooms!.map(room => getDemoCalendar(room.id!, from, to, storage, today));
+  const offers = new Map<string, Omit<StayCalendarPrice, "date">>();
+
+  return calendars[0].days.map(({ date }, index) => {
+    const stay = { ...guests, check_in: date, check_out: addStayDays(date, 1) };
+    if (stayIssue(stay, today)) throw invalid();
+    const key = JSON.stringify(calendars.map(({ days, base_rates }) => days[index].available_units > 0
+      ? days[index].rate_override[currency] ?? base_rates[currency] : false));
+    let offer = offers.get(key);
+    if (!offer) {
+      try {
+        const quote = demoQuote(hotelId, stay, category, undefined, [], storage, today);
+        offer = { available: true, total: quote.total };
+      } catch (error) {
+        if (!(error instanceof HotelAvailabilityError) || error.code !== "STAY_UNAVAILABLE") throw error;
+        offer = { available: false, total: null };
+      }
+      offers.set(key, offer);
+    }
+    return { date, ...offer };
+  });
 }

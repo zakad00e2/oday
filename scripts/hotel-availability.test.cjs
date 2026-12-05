@@ -436,6 +436,16 @@ test("a missing surcharge tariff only affects stays with a child over the allowa
   assert.equal(demoQuote(demoHotel.id, withChild, "other", selection, [], new Map(), today).total, "220.00");
 });
 
+test("demo calendar reuses nightly allocations only when rates and room availability match", () => {
+  const { demoStayCalendar } = require("../lib/hotel-availability-demo.ts");
+  const storage = new Map();
+  saveDemoCalendar("demo-family", 0, [{ from: "2026-11-21", to: "2026-11-22", available_units: 0 }], storage, today);
+  saveDemoCalendar("demo-double", 0, [{ from: "2026-11-24", to: "2026-11-25", rate_override: { USD: "60.00" } }], storage, today);
+  const party = { adults: 1, children: 2, child_ages: [4, 8] };
+  const calendar = demoStayCalendar(demoHotel.id, today, "2026-11-25", party, "other", storage, today);
+  assert.deepEqual(calendar.map(day => day.total), ["165.00", "220.00", "165.00", "165.00", "140.00"]);
+});
+
 test("checkout detects changed child fees even when the exact total is unchanged", () => {
   const quote = demoQuote(demoHotel.id, { ...stay, children: 0 }, category, undefined, [], new Map(), today);
   assert.equal(sameStayQuote(quote, { ...quote, extra_children_total: "0.00" }), true);

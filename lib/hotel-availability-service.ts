@@ -1,6 +1,6 @@
 import { broadcastUnauthorizedSession, createAuthorizedHeaders } from "./auth-service";
 import { createHotelRecord, HOTEL_API_BASE, type ApiHotel, type ApiHotelListResponse } from "./hotel-service";
-import { addStayDays, HotelAvailabilityError, missingChildAges, stayNights, stayQuery, type CalendarChange, type RoomCalendar, type StayCalendarPrice, type StayGuests,
+import { HotelAvailabilityError, missingChildAges, stayQuery, type CalendarChange, type RoomCalendar, type StayCalendarPrice, type StayGuests,
   type StayAddon, type StayCriteria, type StayOffer, type StayQuote, type StayRoom } from "./hotel-stay";
 import { getVisitorCurrency, type VisitorCategory } from "./visitor-pricing";
 
@@ -66,17 +66,8 @@ export async function getHotelStayCalendar(hotelId: string, from: string, to: st
   requireChildAges(guests);
   const currency = getVisitorCurrency(category);
   if (hotelAvailabilityDemo) {
-    const { demoQuote } = await import("./hotel-availability-demo");
-    return Array.from({ length: stayNights(from, to) }, (_, i): StayCalendarPrice => {
-      const date = addStayDays(from, i);
-      try {
-        const quote = demoQuote(hotelId, { ...guests, check_in: date, check_out: addStayDays(date, 1) }, category);
-        return { date, available: true, total: quote.total };
-      } catch (error) {
-        if (!(error instanceof HotelAvailabilityError) || error.code !== "STAY_UNAVAILABLE") throw error;
-        return { date, available: false, total: null };
-      }
-    });
+    const { demoStayCalendar } = await import("./hotel-availability-demo");
+    return demoStayCalendar(hotelId, from, to, guests, category);
   }
   const query = new URLSearchParams({ from, to, adults: String(guests.adults), children: String(guests.children), visitor_category: category });
   if (guests.children > 0 && guests.child_ages) query.set("child_ages", guests.child_ages.join(","));
