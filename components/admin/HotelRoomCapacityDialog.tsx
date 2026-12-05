@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { X } from "lucide-react";
+import HotelRoomChildPricingFields from "./HotelRoomChildPricingFields";
+import { hotelChildPricingKeys, validateHotelChildPricing, type HotelChildPricing } from "@/lib/hotel-child-pricing";
 import {
   MAX_HOTEL_ROOM_CAPACITY,
   updateHotelRoomOccupancy,
@@ -9,9 +11,9 @@ import {
   type HotelRoomRecord,
 } from "@/lib/hotel-service";
 
-type CapacityField = keyof HotelRoomOccupancyChange;
+type CapacityField = Exclude<keyof HotelRoomOccupancyChange, keyof HotelChildPricing>;
 type Room = Pick<HotelRoomRecord, "id" | "nameAr" | "nameEn"> &
-  Partial<Pick<HotelRoomRecord, CapacityField>>;
+  Partial<Pick<HotelRoomRecord, CapacityField>> & HotelChildPricing;
 
 const limits = [
   { key: "adultCapacity", label: "أقصى عدد بالغين", min: 1 },
@@ -38,16 +40,18 @@ export default function HotelRoomCapacityDialog({ hotelId, hotelName, rooms, onC
   const dialog = useRef<HTMLDialogElement>(null);
   const [roomId, setRoomId] = useState(rooms[0].id);
   const [draft, setDraft] = useState<Partial<Record<CapacityField, string>>>({});
+  const [pricingDraft, setPricingDraft] = useState<HotelChildPricing>({});
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<{ text: string; error?: boolean }>();
   const room = rooms.find(item => item.id === roomId) ?? rooms[0];
-  const dirty = Object.keys(draft).length > 0;
+  const dirty = Object.keys(draft).length > 0 || Object.keys(pricingDraft).length > 0;
 
   useEffect(() => { dialog.current?.showModal(); }, []);
 
   const value = (key: CapacityField) => draft[key] ?? savedValue(room, key);
   const totalLimit = Number(value("capacity")) || MAX_HOTEL_ROOM_CAPACITY;
   const childLimit = value("childCapacity") === "" ? totalLimit : Math.min(Number(value("childCapacity")), totalLimit);
+  const pricing = { ...room, ...pricingDraft };
 
   function changeField(key: CapacityField, nextValue: string) {
     setDraft(current => {
@@ -62,6 +66,7 @@ export default function HotelRoomCapacityDialog({ hotelId, hotelName, rooms, onC
     if (dirty && !window.confirm("لديك تغييرات غير محفوظة. هل تريد تجاهلها؟")) return;
     setRoomId(nextRoomId);
     setDraft({});
+    setPricingDraft({});
     setMessage(undefined);
   }
 
@@ -80,14 +85,20 @@ export default function HotelRoomCapacityDialog({ hotelId, hotelName, rooms, onC
       Object.entries(changedLimits).map(([key, limit]) => [key, limit === "" ? null : Number(limit)]),
     );
     if (capacity !== undefined) changes.capacity = Number(capacity);
+    const pricingIssue = validateHotelChildPricing({ ...pricing, capacity: totalLimit, childCapacity: childLimit });
+    if (pricingIssue) {
+      setMessage({ text: pricingIssue, error: true });
+      return;
+    }
 
     setSaving(true);
     setMessage(undefined);
     try {
-      const savedRoom = await updateHotelRoomOccupancy(hotelId, room.id, changes);
+      const savedRoom = await updateHotelRoomOccupancy(hotelId, room.id, { ...changes, ...pricingDraft });
       onSaved(savedRoom);
       setDraft({});
-      setMessage({ text: "تم حفظ سعة الغرفة." });
+      setPricingDraft({});
+      setMessage({ text: "تم حفظ إعدادات الغرفة." });
     } catch (error) {
       setMessage({ text: error instanceof Error ? error.message : "تعذّر حفظ سعة الغرفة.", error: true });
     } finally {
@@ -105,10 +116,10 @@ export default function HotelRoomCapacityDialog({ hotelId, hotelName, rooms, onC
     >
       <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-4">
         <div>
-          <h2 id="room-capacity-heading" className="text-lg font-bold">تعديل سعة الغرف</h2>
+          <h2 id="room-capacity-heading" className="text-lg font-bold">سعة الغرف ورسوم الأطفال</h2>
           <p className="mt-1 text-sm text-slate-600" dir="auto">{hotelName}</p>
         </div>
-        <button type="button" onClick={close} disabled={saving} aria-label="إغلاق نافذة السعة"
+        <button type="button" onClick={close} disabled={saving} aria-label="إغلاق إعدادات الغرفة"
           className="grid size-11 shrink-0 place-items-center rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 disabled:opacity-50">
           <X size={18} aria-hidden />
         </button>
@@ -145,6 +156,16 @@ export default function HotelRoomCapacityDialog({ hotelId, hotelName, rooms, onC
               ))}
             </div>
           </fieldset>
+          <HotelRoomChildPricingFields pricing={pricing} onChange={change => {
+            setPricingDraft(current => {
+              const next = { ...current, ...change };
+              for (const key of hotelChildPricingKeys) {
+                if ((next[key] ?? null) === (room[key] ?? null)) delete next[key];
+              }
+              return next;
+            });
+            setMessage(undefined);
+          }} />
         </fieldset>
 
         {message && <p role={message.error ? "alert" : "status"} className={`text-sm font-semibold ${message.error ? "text-red-700" : "text-emerald-800"}`}>
@@ -154,7 +175,7 @@ export default function HotelRoomCapacityDialog({ hotelId, hotelName, rooms, onC
         <div className="flex flex-wrap gap-2 border-t border-slate-200 pt-4">
           <button type="submit" disabled={saving || !dirty}
             className="min-h-11 rounded-xl bg-sky-800 px-5 py-2 text-sm font-bold text-white hover:bg-sky-900 disabled:bg-slate-200 disabled:text-slate-600">
-            {saving ? "جاري حفظ السعة…" : "حفظ السعة"}
+            {saving ? "جاري حفظ الإعدادات…" : "حفظ إعدادات الغرفة"}
           </button>
           <button type="button" onClick={close} disabled={saving}
             className="min-h-11 rounded-xl border border-slate-300 px-5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">

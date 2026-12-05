@@ -1,7 +1,9 @@
 import type { ApiHotel } from "./hotel-service";
-import { addStayDays, cairoToday, HotelAvailabilityError, stayIssue, stayNights, STAY_HORIZON,
+import { addStayDays, cairoToday, HotelAvailabilityError, missingChildAges, stayIssue, stayNights, STAY_HORIZON,
   type CalendarChange, type CalendarDay, type RatePair, type RoomCalendar, type StayCriteria,
   type StayRoom, type StayAddon, type StayQuote, type StayOffer, type StayAmount } from "./hotel-stay";
+import { allocateHotelRooms } from "./hotel-room-allocation";
+import { normalizeHotelChildRate } from "./hotel-child-pricing";
 import { getVisitorCurrency, type VisitorCategory } from "./visitor-pricing";
 
 export const demoHotel: ApiHotel = {
@@ -13,10 +15,13 @@ export const demoHotel: ApiHotel = {
   ],
   assets: [{ kind: "HOTEL_MAIN_IMAGE", url: "/images/hotels-hero-sea-room.png" }],
   rooms: [
-    { id: "demo-double", capacity: "2", price: "100", price_egp: "5000", translations: [
+    { id: "demo-double", capacity: "2", adult_capacity: 2, child_capacity: 1, children_under_3_capacity: 1,
+      free_child_count: 0, extra_child_nightly_rate: "10.00", price: "100", price_egp: "5000", translations: [
       { language: "ar", name: "غرفة مزدوجة", description: "غرفة تجريبية تتسع لشخصين." }, { language: "en", name: "Double room", description: "A sample room for two guests." },
     ] },
-    { id: "demo-family", capacity: "3", price: "150", price_egp: "7200", translations: [
+    { id: "demo-family", capacity: "3", adult_capacity: 3, child_capacity: 2, children_under_3_capacity: 1,
+      free_child_count: 1, extra_child_nightly_rate: "15.00", extra_child_nightly_rate_egp: "600.00",
+      price: "150", price_egp: "7200", translations: [
       { language: "ar", name: "غرفة عائلية", description: "غرفة تجريبية تتسع لثلاثة أشخاص." }, { language: "en", name: "Family room", description: "A sample room for three guests." },
     ] },
   ],
@@ -106,7 +111,7 @@ export function saveDemoCalendar(roomId: string, revision: number, changes: Cale
 
 export function demoQuote(hotelId: string, stay: StayCriteria, category: VisitorCategory, requested?: StayRoom[], upgrades: StayAddon[] = [], storage = browserStore, today = cairoToday()): StayQuote {
   if (hotelId !== demoHotel.id) throw new HotelAvailabilityError("Unknown hotel", 404, "NOT_FOUND");
-  if (stayIssue(stay, today)) throw invalid();
+  if (stayIssue(stay, today) || missingChildAges(stay)) throw invalid();
   const currency = getVisitorCurrency(category)!;
   const guests = stay.adults + stay.children;
   const nights = stayNights(stay.check_in, stay.check_out);
@@ -115,37 +120,62 @@ export function demoQuote(hotelId: string, stay: StayCriteria, category: Visitor
     const c = getDemoCalendar(room_id, stay.check_in, stay.check_out, storage, today);
     const max_quantity = c.days.every(day => day.available_units > 0) ? guests : 0;
     const nightly_rates = c.days.map(d => ({ date: d.date, unit_rate: d.rate_override[currency] ?? c.base_rates[currency] }));
-    return max_quantity ? [{ room_id, capacity: Number(r.capacity), max_quantity, nightly_rates,
+    const occupancy = { capacity: Number(r.capacity), adult_capacity: r.adult_capacity, child_capacity: r.child_capacity,
+      children_under_3_capacity: r.children_under_3_capacity, children_under_6_capacity: r.children_under_6_capacity,
+      children_6_to_12_capacity: r.children_6_to_12_capacity, free_child_count: r.free_child_count };
+    const extraRate = normalizeHotelChildRate(currency === "USD" ? r.extra_child_nightly_rate : r.extra_child_nightly_rate_egp) ?? null;
+    return max_quantity ? [{ room_id, ...occupancy, max_quantity, nightly_rates, extraRate,
       unit_stay_total: total(nightly_rates.map(d => d.unit_rate)) }] : [];
   }).sort((a,b) => a.room_id.localeCompare(b.room_id));
   const matching = (id: string) => choices.find(c => c.room_id === id);
-  let recommendation: { rooms: StayRoom[]; cost: number; count: number } | undefined;
-  function recommend(index: number, capacity: number, count: number, cost: number, rooms: StayRoom[]) {
-    if (capacity >= guests) {
-      if (!recommendation || cost < recommendation.cost || (cost === recommendation.cost && count < recommendation.count))
-        recommendation = { rooms, cost, count };
+  function priceSelection(selection: StayRoom[]) {
+    const units = selection.flatMap(({ room_id, quantity }) => Array.from({ length: quantity }, () => matching(room_id)!));
+    const costs = units.map(room => room.extraRate === null ? null : toCents(room.extraRate) * nights);
+    const priced = allocateHotelRooms(stay, units, costs);
+    const allocation = priced ?? allocateHotelRooms(stay, units);
+    if (!allocation) return null;
+    const childrenByRoom = new Map<string, number>();
+    units.forEach((unit, index) => {
+      const extra = unit.free_child_count == null ? 0 : Math.max(0, allocation.childCounts[index] - unit.free_child_count);
+      childrenByRoom.set(unit.room_id, (childrenByRoom.get(unit.room_id) ?? 0) + extra);
+    });
+    const base = total(units.map(room => room.unit_stay_total));
+    return { childrenByRoom, cost: base !== null && priced ? toCents(base) + priced.cost : Infinity };
+  }
+
+  let recommendation: { rooms: StayRoom[]; pricing: NonNullable<ReturnType<typeof priceSelection>>; count: number } | undefined;
+  function recommend(index: number, capacity: number, count: number, rooms: StayRoom[]) {
+    if (index === choices.length) {
+      if (capacity < guests) return;
+      const pricing = priceSelection(rooms);
+      if (pricing && (!recommendation || pricing.cost < recommendation.pricing.cost ||
+        (pricing.cost === recommendation.pricing.cost && count < recommendation.count))) {
+        recommendation = { rooms, pricing, count };
+      }
       return;
     }
-    if (index === choices.length) return;
     const choice = choices[index];
     for (let quantity = Math.min(choice.max_quantity, guests - count); quantity >= 0; quantity--) {
       const next = quantity ? [...rooms, { room_id: choice.room_id, quantity }] : rooms;
-      const price = choice.unit_stay_total === null ? Infinity : toCents(choice.unit_stay_total);
-      recommend(index + 1, capacity + choice.capacity * quantity, count + quantity, quantity ? cost + quantity * price : cost, next);
+      recommend(index + 1, capacity + choice.capacity * quantity, count + quantity, next);
     }
   }
-  if (!requested) recommend(0, 0, 0, 0, []);
+  if (!requested) recommend(0, 0, 0, []);
   const selected = requested ?? recommendation?.rooms;
   const roomCount = selected?.reduce((n, r) => n + r.quantity, 0) ?? 0;
-  if (!selected?.length || roomCount > guests || new Set(selected.map(r => r.room_id)).size !== selected.length ||
-      selected.some(r => !Number.isInteger(r.quantity) || r.quantity < 1 || r.quantity > (matching(r.room_id)?.max_quantity ?? 0)) ||
-      selected.reduce((n, r) => n + matching(r.room_id)!.capacity * r.quantity, 0) < guests) throw unavailable();
+  if (!selected?.length || new Set(selected.map(r => r.room_id)).size !== selected.length ||
+      selected.some(r => !Number.isInteger(r.quantity) || r.quantity < 1 || r.quantity > (matching(r.room_id)?.max_quantity ?? 0))) throw unavailable();
+  const pricing = recommendation?.pricing ?? priceSelection(selected);
+  if (!pricing) throw new HotelAvailabilityError("The selected rooms cannot accommodate the party", 409, "ROOM_CAPACITY_EXCEEDED");
   if (new Set(upgrades.map(a => a.addon_id)).size !== upgrades.length ||
       upgrades.some(a => !Number.isInteger(a.quantity) || a.quantity < 1) ||
       upgrades.reduce((n, a) => n + a.quantity, 0) > roomCount) throw invalid();
   const rooms = selected.map(r => {
     const choice = matching(r.room_id)!;
-    return { ...r, nightly_rates: choice.nightly_rates, subtotal: choice.unit_stay_total === null ? null : money(toCents(choice.unit_stay_total) * r.quantity) };
+    const count = pricing.childrenByRoom.get(r.room_id) ?? 0;
+    const rate = choice.extraRate;
+    return { ...r, nightly_rates: choice.nightly_rates, subtotal: choice.unit_stay_total === null ? null : money(toCents(choice.unit_stay_total) * r.quantity),
+      extra_children: count > 0 ? { count, unit_nightly_rate: rate, subtotal: rate === null ? null : money(count * toCents(rate) * nights) } : undefined };
   });
   const addons = upgrades.map(a => {
     const addon = demoHotel.addons!.find(record => record.id === a.addon_id);
@@ -155,11 +185,15 @@ export function demoQuote(hotelId: string, stay: StayCriteria, category: Visitor
   });
   const room_total = total(rooms.map(r => r.subtotal));
   const addons_total = total(addons.map(a => a.subtotal));
-  const sum = total([room_total, addons_total]);
+  const extra_children_total = total(rooms.flatMap(r => r.extra_children ? [r.extra_children.subtotal] : []));
+  const sum = total([room_total, addons_total, extra_children_total]);
   return { ...stay, hotel_id: hotelId, visitor_category: category, currency, nights, rooms, addons,
-    available_room_types: choices.map(({ room_id, capacity, max_quantity, unit_stay_total }) =>
-      ({ room_id, capacity, max_quantity, unit_stay_total })),
-    room_total, addons_total, total: sum, pricing_status: sum === null ? "ON_REQUEST" : "PRICED", quoted_at: new Date().toISOString() };
+    available_room_types: choices.map(({ room_id, capacity, adult_capacity, child_capacity, children_under_3_capacity,
+      children_under_6_capacity, children_6_to_12_capacity, free_child_count, max_quantity, unit_stay_total }) => ({
+      room_id, capacity, adult_capacity, child_capacity, children_under_3_capacity, children_under_6_capacity,
+      children_6_to_12_capacity, free_child_count, max_quantity, unit_stay_total,
+    })),
+    room_total, addons_total, extra_children_total, total: sum, pricing_status: sum === null ? "ON_REQUEST" : "PRICED", quoted_at: new Date().toISOString() };
 }
 
 export function demoSearch(destination: string, stay: StayCriteria, category: VisitorCategory, page: number, storage = browserStore, today = cairoToday()) {

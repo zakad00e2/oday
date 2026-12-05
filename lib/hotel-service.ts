@@ -5,6 +5,8 @@ import {
   createAuthorizedHeaders,
 } from "./auth-service";
 import { clearHotelClientCache, writeHotelDetailCache } from "./hotel-client-cache";
+import { hotelChildPricingFields, hotelChildPricingKeys, normalizeHotelChildRate, pickHotelChildPricing,
+  validateHotelChildPricing, type HotelChildPricing } from "./hotel-child-pricing";
 
 export const HOTEL_API_BASE =
   process.env.NEXT_PUBLIC_HOTEL_API_BASE ??
@@ -84,6 +86,9 @@ export interface ApiHotelRoom {
   // The API field covers the independent age band from 3 through 5.
   children_under_6_capacity?: number | null;
   children_6_to_12_capacity?: number | null;
+  free_child_count?: number | null;
+  extra_child_nightly_rate?: string | number | null;
+  extra_child_nightly_rate_egp?: string | number | null;
   price: string;
   price_egp?: string | number | null;
   hotel_id?: string;
@@ -144,7 +149,7 @@ export interface ApiHotelListResponse {
   };
 }
 
-export interface HotelRoomRecord {
+export interface HotelRoomRecord extends HotelChildPricing {
   id: string;
   idIsSynthetic?: boolean;
   capacity: number;
@@ -207,7 +212,7 @@ export interface HotelRecord {
   updatedAt: string;
 }
 
-export interface HotelMutationRoomInput {
+export interface HotelMutationRoomInput extends HotelChildPricing {
   id?: string;
   capacity: number;
   adultCapacity?: number;
@@ -620,6 +625,9 @@ export function createHotelRecord(apiHotel: ApiHotel): HotelRecord {
       childrenUnder3Capacity: room.children_under_3_capacity ?? undefined,
       childrenUnder6Capacity: room.children_under_6_capacity ?? undefined,
       children6To12Capacity: room.children_6_to_12_capacity ?? undefined,
+      freeChildCount: room.free_child_count ?? undefined,
+      extraChildNightlyRate: normalizeHotelChildRate(room.extra_child_nightly_rate),
+      extraChildNightlyRateEgp: normalizeHotelChildRate(room.extra_child_nightly_rate_egp),
       price: parsePrice(room.price) ?? Number.NaN,
       priceEgp: parsePrice(room.price_egp),
       nameAr: repairText(
@@ -771,6 +779,10 @@ function buildCreateFormData(
   media?: HotelCreateMediaInput,
   roomUpdate?: HotelUpdateOptions,
 ) {
+  for (const room of input.rooms) {
+    const issue = validateHotelChildPricing(room);
+    if (issue) throw new HotelServiceError(issue, 400);
+  }
   const baseSlug = slugifyHotel(input.slug || input.nameEn || input.nameAr);
   const enSlug = baseSlug;
   const arSlug = `${baseSlug}-ar`;
@@ -796,6 +808,7 @@ function buildCreateFormData(
     ...(roomUpdate && room.id ? { id: room.id } : {}),
     capacity: String(Math.max(1, room.capacity)),
     ...(room.adultCapacity !== undefined ? { adult_capacity: room.adultCapacity, child_capacity: room.childCapacity, children_under_3_capacity: room.childrenUnder3Capacity, children_under_6_capacity: room.childrenUnder6Capacity, children_6_to_12_capacity: room.children6To12Capacity } : {}),
+    ...serializeHotelChildPricing(room),
     price: Math.max(0, room.price),
     price_egp: parsePrice(room.priceEgp),
     translations: [
@@ -905,6 +918,7 @@ export function toHotelMutationInput(hotel: HotelRecord): HotelMutationInput {
       capacity: room.capacity,
       adultCapacity: room.adultCapacity, childCapacity: room.childCapacity,
       childrenUnder3Capacity: room.childrenUnder3Capacity, childrenUnder6Capacity: room.childrenUnder6Capacity, children6To12Capacity: room.children6To12Capacity,
+      ...pickHotelChildPricing(room),
       price: room.price,
       priceEgp: room.priceEgp,
       nameAr: room.nameAr,
@@ -1019,10 +1033,20 @@ const roomOccupancyApiFields = {
 } as const;
 
 export type HotelRoomOccupancyChange = { capacity?: number } &
-  Partial<Record<Exclude<keyof typeof roomOccupancyApiFields, "capacity">, number | null>>;
+  Partial<Record<Exclude<keyof typeof roomOccupancyApiFields, "capacity">, number | null>> & HotelChildPricing;
+
+function serializeHotelChildPricing(pricing: HotelChildPricing) {
+  return Object.fromEntries(hotelChildPricingKeys.flatMap(key => {
+    const value = pricing[key];
+    if (value === undefined) return [];
+    const serialized = typeof value === "string" ? normalizeHotelChildRate(value) : value;
+    if (serialized === undefined) throw new HotelServiceError("أدخل رسومًا غير سالبة بمنزلتين عشريتين كحد أقصى.", 400);
+    return [[hotelChildPricingFields[key], serialized]];
+  }));
+}
 
 export async function updateHotelRoomOccupancy(hotelId: string, roomId: string, changes: HotelRoomOccupancyChange) {
-  const keys = Object.keys(roomOccupancyApiFields) as (keyof HotelRoomOccupancyChange)[];
+  const keys = Object.keys(roomOccupancyApiFields) as (keyof typeof roomOccupancyApiFields)[];
   const fields = keys.flatMap(key => {
     const value = changes[key];
     if (value === undefined) return [];
@@ -1033,14 +1057,25 @@ export async function updateHotelRoomOccupancy(hotelId: string, roomId: string, 
     return [[roomOccupancyApiFields[key], value] as const];
   });
 
+  const { freeChildCount } = changes;
+  if (freeChildCount != null && (!Number.isSafeInteger(freeChildCount) || freeChildCount < 0 || freeChildCount > MAX_HOTEL_ROOM_CAPACITY)) {
+    throw new HotelServiceError("أدخل عددًا صحيحًا للأطفال المجانيين ضمن سعة الأطفال للغرفة.", 400);
+  }
+  const pricing = serializeHotelChildPricing(changes);
+
   const body = new FormData();
   body.set("rooms_write_mode", "by_id");
-  body.set("rooms", JSON.stringify([{ id: roomId, ...Object.fromEntries(fields) }]));
+  body.set("rooms", JSON.stringify([{ id: roomId, ...Object.fromEntries(fields), ...pricing }]));
   await requestJson<unknown>(`/${encodeURIComponent(hotelId)}`, { method: "PATCH", body });
   clearHotelClientCache();
 
   const hotel = await getHotelById(hotelId);
   const room = hotel.rooms.find(room => room.id === roomId && !room.idIsSynthetic);
+  if (room && (hotelChildPricingKeys.some(key => Object.hasOwn(pricing, hotelChildPricingFields[key]) &&
+    (room[key] ?? null) !== pricing[hotelChildPricingFields[key]]) ||
+    (freeChildCount === null && (room.extraChildNightlyRate != null || room.extraChildNightlyRateEgp != null)))) {
+    throw new HotelServiceError("لم يؤكد الخادم حفظ رسوم الأطفال. أعد تحميل بيانات الفندق قبل المحاولة.", 409);
+  }
   if (!room || keys.some(key => changes[key] !== undefined && (room[key] ?? null) !== changes[key])) {
     throw new HotelServiceError("لم يؤكد الخادم حفظ سعة الغرفة. أعد تحميل بيانات الفندق قبل المحاولة.", 409);
   }

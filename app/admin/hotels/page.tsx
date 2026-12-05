@@ -7,6 +7,8 @@ import FileUpload, { type FileUploadItem } from "@/components/admin/FileUpload";
 import DualPriceInputs from "@/components/admin/DualPriceInputs";
 import HotelRoomCalendar from "@/components/admin/HotelRoomCalendar";
 import HotelRoomCapacityDialog from "@/components/admin/HotelRoomCapacityDialog";
+import HotelRoomChildPricingFields from "@/components/admin/HotelRoomChildPricingFields";
+import { hotelChildPricingKeys, normalizeHotelChildRate, pickHotelChildPricing, validateHotelChildPricing, type HotelChildPricing } from "@/lib/hotel-child-pricing";
 import { hotelAvailabilityDemo, hotelCalendarEnabled as calendarEnabled } from "@/lib/hotel-availability-service";
 import { demoHotel } from "@/lib/hotel-availability-demo";
 import { isValidPriceInput, hasRetainedEgpPrices } from "@/lib/visitor-pricing";
@@ -32,7 +34,7 @@ import {
   type HotelRoomRecord,
 } from "@/lib/hotel-service";
 
-interface Room {
+interface Room extends HotelChildPricing {
   id?: string;
   capacity?: number;
   adultCapacity?: number;
@@ -361,6 +363,7 @@ function extractCapacity(...values: string[]) {
 
 function mapHotelRoomRecordToRoom(room: HotelRoomRecord): Room {
   return {
+    ...pickHotelChildPricing(room),
     id: room.idIsSynthetic ? undefined : room.id,
     capacity: room.capacity,
     adultCapacity: room.adultCapacity,
@@ -516,6 +519,7 @@ function mapHotelToMutationInput(hotel: Omit<Hotel, "id">): HotelMutationInput |
             : "UNRATED",
     youtubeVideoUrl: hotel.youtubeUrl.trim(),
     rooms: hotel.rooms.map((room) => ({
+      ...pickHotelChildPricing(room),
       id: room.id,
       capacity: room.capacity ?? extractCapacity(room.descriptionAr, room.descriptionEn),
       adultCapacity: room.adultCapacity, childCapacity: room.childCapacity,
@@ -664,8 +668,11 @@ export default function AdminHotels() {
     if (limits.some(value => !Number.isSafeInteger(value) || value! < 0) || roomInput.adultCapacity! < 1 || roomInput.adultCapacity! > roomInput.capacity! || roomInput.childCapacity! > roomInput.capacity! || limits.slice(2).some(value => value! > roomInput.childCapacity!)) {
       setModalError("أدخل حدود سعة صحيحة: بالغ واحد على الأقل، ولا تتجاوز السعات الحد الإجمالي أو حد الأطفال."); return;
     }
+    const pricingIssue = validateHotelChildPricing(roomInput);
+    if (pricingIssue) { setModalError(pricingIssue); return; }
     setModalError(null);
     const newRoom = {
+      ...pickHotelChildPricing(roomInput),
       id: roomInput.id,
       capacity: roomInput.capacity,
       adultCapacity: roomInput.adultCapacity, childCapacity: roomInput.childCapacity,
@@ -863,6 +870,7 @@ export default function AdminHotels() {
         labelEn: amenity.labelEn.trim(),
       })),
       rooms: form.rooms.map((room) => ({
+        ...pickHotelChildPricing(room),
         id: room.id,
         capacity: room.capacity,
         adultCapacity: room.adultCapacity, childCapacity: room.childCapacity,
@@ -899,6 +907,19 @@ export default function AdminHotels() {
       setModalError("Selected city is not supported.");
       setNotice({ tone: "error", message: "Unable to resolve the hotel destination." });
       return;
+    }
+
+    const roomPricingWrites = mutationInput.rooms.filter(room => {
+      if (!hotelChildPricingKeys.some(key => room[key] !== undefined)) return false;
+      const previous = calendarEnabled && room.id ? editing?.rooms.find(saved => saved.id === room.id) : undefined;
+      return !previous || hotelChildPricingKeys.some(key => room[key] !== previous[key]);
+    });
+    if (calendarEnabled && editing) {
+      const pending = new Set(roomPricingWrites);
+      mutationInput.rooms = mutationInput.rooms.map(room => {
+        if (pending.has(room)) return room;
+        return { ...room, freeChildCount: undefined, extraChildNightlyRate: undefined, extraChildNightlyRateEgp: undefined };
+      });
     }
 
     setIsSaving(true);
@@ -944,6 +965,17 @@ export default function AdminHotels() {
         (room.id ? saved.id === room.id : saved.nameAr === room.nameAr) && capacityKeys.every(key => saved[key] === room[key])));
       if (!capacitiesRetained) {
         setModalError("لم يؤكد الخادم حفظ حدود سعة البالغين والأطفال. يلزم تحديث الباك إند قبل اعتمادها؛ القيم ما زالت في النموذج.");
+        return;
+      }
+      const childPricingRetained = roomPricingWrites.every(room => nextHotel.rooms.some(saved =>
+        (room.id && calendarEnabled ? saved.id === room.id : saved.nameAr === room.nameAr) &&
+        hotelChildPricingKeys.every(key => {
+          const expected = room[key];
+          if (expected === undefined) return true;
+          return (saved[key] ?? null) === (typeof expected === "string" ? normalizeHotelChildRate(expected) : expected);
+        })));
+      if (!childPricingRetained) {
+        setModalError("لم يؤكد الخادم حفظ رسوم الأطفال. القيم ما زالت في النموذج.");
         return;
       }
       setNotice({
@@ -1127,7 +1159,7 @@ export default function AdminHotels() {
                   {!(hotelAvailabilityDemo && hotel.id === demoHotel.id) && hotel.rooms.some(room => room.id) && (
                     <button type="button" aria-haspopup="dialog" onClick={() => setCapacityHotelId(hotel.id)}
                       className="flex-1 whitespace-nowrap rounded-xl border border-sky-200 px-2 py-2 text-xs font-semibold text-sky-800 hover:bg-sky-50">
-                      السعة
+                      السعة والرسوم
                     </button>
                   )}
                   {!(hotelAvailabilityDemo && hotel.id === demoHotel.id) && <><button onClick={() => openEdit(hotel)} className="flex-1 py-2 border border-[#E5E7EB] rounded-xl text-xs font-medium text-[#374151] hover:bg-[#F3F4F6] transition-colors">تعديل</button>
@@ -1459,6 +1491,7 @@ export default function AdminHotels() {
                       </label>)}
                     </div>
                     <DualPriceInputs label="سعر الغرفة / ليلة" usd={roomInput.price} egp={roomInput.priceEgp} onChange={(price, priceEgp) => setRoomInput({ ...roomInput, price, priceEgp })} />
+                    <HotelRoomChildPricingFields pricing={roomInput} onChange={change => setRoomInput(current => ({ ...current, ...change }))} />
                   </div>
                   <div className="flex gap-2">
                     <button type="button" onClick={addRoom} className="flex-1 md:flex-none px-4 py-2.5 bg-[#111] text-white rounded-xl text-sm font-medium hover:bg-[#333] transition-colors">

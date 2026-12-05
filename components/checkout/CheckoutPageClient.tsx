@@ -11,9 +11,9 @@ import {
   getCartHotelSelectedRooms,
 } from "@/lib/cart-hotel";
 import { useCart } from "@/lib/cart-context";
-import { cartHotelEditHref, getCartHotelNights, getCartHotelRoomPrice, getCartHotelUpgradeTotal, hasDatedHotelPrice } from "@/lib/cart-hotel-stay";
+import { cartHotelEditHref, getCartHotelExtraChildrenPrice, getCartHotelNights, getCartHotelRoomPrice, getCartHotelUpgradeTotal, hasDatedHotelPrice } from "@/lib/cart-hotel-stay";
 import { hotelAvailabilityDemo, quoteHotelStay } from "@/lib/hotel-availability-service";
-import { exactStayRequest, HotelAvailabilityError, missingChildAges, sameStayQuote, stayMoney, type StayQuote } from "@/lib/hotel-stay";
+import { exactStayRequest, getStayExtraChildrenPrice, HotelAvailabilityError, missingChildAges, sameStayQuote, stayMoney, type StayQuote } from "@/lib/hotel-stay";
 import {
   calculateGuestTotal,
   calculateHotelLineCost,
@@ -217,7 +217,12 @@ export default function CheckoutPageClient() {
         const alreadyAccepted = sameStayQuote(cart.hotel.stayQuote, quote);
         if (!alreadyAccepted && !sameStayQuote(reviewQuote, quote)) {
           setReviewQuote(quote);
-          setQuoteNotice((isAr ? "تغيّر عرض الإقامة. الإجمالي المحدّث: " : "The stay quote changed. Updated total: ") + formatPrice(stayMoney(quote.total), lang));
+          const extraChildrenPrice = getStayExtraChildrenPrice(quote);
+          const previousChildFee = getStayExtraChildrenPrice(cart.hotel.stayQuote);
+          const childFeeNotice = extraChildrenPrice !== undefined || previousChildFee !== undefined
+            ? (isAr ? " · رسوم الأطفال الإضافيين: " : " · Extra child fees: ") + formatPrice(extraChildrenPrice ?? 0, lang)
+            : "";
+          setQuoteNotice((isAr ? "تغيّر عرض الإقامة. الإجمالي المحدّث: " : "The stay quote changed. Updated total: ") + formatPrice(stayMoney(quote.total), lang) + childFeeNotice);
           return;
         }
         inquiryHotel = { ...cart.hotel, stayQuote: quote, stayQuoteCurrent: true };
@@ -228,8 +233,11 @@ export default function CheckoutPageClient() {
       } catch (error) {
         if (controller.signal.aborted) return;
         const unavailable = error instanceof HotelAvailabilityError && (error.code === "STAY_UNAVAILABLE" || error.status === 404);
-        setNeedsRoomEdit(unavailable);
-        setSubmitError(unavailable
+        const capacityExceeded = error instanceof HotelAvailabilityError && error.code === "ROOM_CAPACITY_EXCEEDED";
+        setNeedsRoomEdit(unavailable || capacityExceeded);
+        setSubmitError(capacityExceeded
+          ? (isAr ? "الغرف المختارة لا تتّسع للبالغين والأطفال. عدّل الغرف للمتابعة." : "The selected rooms cannot accommodate your group. Change rooms to continue.")
+          : unavailable
           ? (isAr ? "الغرف المختارة لم تعد متاحة. حدّث اختيارك للمتابعة." : "Your selected rooms are no longer available. Update your stay to continue.")
           : (isAr ? "تعذّر التحقق من الإقامة. جرّب مرة أخرى." : "Your stay could not be checked. Try again."));
         return;
@@ -285,6 +293,10 @@ export default function CheckoutPageClient() {
           .join(isAr ? "، " : ", ")}\n`;
       }
 
+      const childFee = getCartHotelExtraChildrenPrice(inquiryHotel);
+      if (childFee !== undefined) {
+        msg += `${isAr ? "رسوم الأطفال الإضافيين" : "Extra child fees"}: ${formatPrice(childFee, lang)}\n`;
+      }
       msg += `${t.whatsapp.nights}: ${hotelNights} | ${t.whatsapp.cost}: ${formatPrice(inquiryHotelCost, lang)}\n\n`;
     }
 

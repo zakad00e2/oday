@@ -12,6 +12,16 @@ export type StayCriteria = StayGuests & { check_in: string; check_out: string };
 export type StayRoom = { room_id: string; quantity: number };
 export type StayAddon = { addon_id: string; quantity: number };
 export type StayAmount = string | null;
+export type StayRoomOccupancy = {
+  capacity: number;
+  adult_capacity?: number | null;
+  child_capacity?: number | null;
+  children_under_3_capacity?: number | null;
+  children_under_6_capacity?: number | null;
+  children_6_to_12_capacity?: number | null;
+  free_child_count?: number | null;
+};
+export type StayExtraChildren = { count: number; unit_nightly_rate: StayAmount; subtotal: StayAmount };
 export type StayCalendarPrice = { date: string; available: boolean; total: StayAmount };
 export type StayOffer = {
   nights: number; currency: PricingCurrency; pricing_status: "PRICED" | "ON_REQUEST";
@@ -19,10 +29,10 @@ export type StayOffer = {
 };
 export type StayQuote = Omit<StayOffer, "rooms"> & StayCriteria & {
   hotel_id: string; visitor_category: VisitorCategory;
-  available_room_types: { room_id: string; capacity: number; max_quantity: number; unit_stay_total: StayAmount }[];
-  rooms: (StayRoom & { subtotal: StayAmount; nightly_rates: { date: string; unit_rate: StayAmount }[] })[];
+  available_room_types: (StayRoomOccupancy & { room_id: string; max_quantity: number; unit_stay_total: StayAmount })[];
+  rooms: (StayRoom & { subtotal: StayAmount; nightly_rates: { date: string; unit_rate: StayAmount }[]; extra_children?: StayExtraChildren })[];
   addons: (StayAddon & { unit_rate: StayAmount; subtotal: StayAmount })[];
-  room_total: StayAmount; addons_total: StayAmount; quoted_at: string;
+  room_total: StayAmount; addons_total: StayAmount; extra_children_total?: StayAmount; quoted_at: string;
 };
 export type ExactStay = StayCriteria & { rooms: StayRoom[]; addons: StayAddon[] };
 export type RatePair = Record<PricingCurrency, StayAmount>;
@@ -99,6 +109,12 @@ export function stayMoney(amount: StayAmount) {
   return typeof amount === "string" && /^\d+(?:\.\d{1,2})?$/.test(amount) ? Number(amount) : NaN;
 }
 
+export function getStayExtraChildrenPrice(quote: StayQuote | undefined): number | undefined {
+  if (quote?.extra_children_total === undefined) return undefined;
+  const price = stayMoney(quote.extra_children_total);
+  return price === 0 && !quote.rooms.some(room => room.extra_children) ? undefined : price;
+}
+
 export function sameStayQuote(a: StayQuote | undefined, b: StayQuote) {
   if (!a) return false;
   const normalizedAmount = (amount: StayAmount) => amount === null ? null : stayMoney(amount);
@@ -107,9 +123,12 @@ export function sameStayQuote(a: StayQuote | undefined, b: StayQuote) {
     [...(q.child_ages ?? [])].sort((x, y) => (x ?? -1) - (y ?? -1)),
     q.nights, q.visitor_category, q.currency, q.pricing_status,
     normalizedAmount(q.total),
+    normalizedAmount(q.extra_children_total === undefined ? "0.00" : q.extra_children_total),
     [...q.rooms].sort((x,y) => x.room_id.localeCompare(y.room_id)).map(r =>
       [r.room_id, r.quantity, [...r.nightly_rates].sort((x,y) => x.date.localeCompare(y.date))
-        .map(n => [n.date, normalizedAmount(n.unit_rate)])]),
+        .map(n => [n.date, normalizedAmount(n.unit_rate)]), r.extra_children
+        ? [r.extra_children.count, normalizedAmount(r.extra_children.unit_nightly_rate), normalizedAmount(r.extra_children.subtotal)]
+        : null]),
     [...q.addons].sort((x,y) => x.addon_id.localeCompare(y.addon_id)).map(x => [x.addon_id, x.quantity, normalizedAmount(x.unit_rate)]),
   ]);
   return signature(a) === signature(b);

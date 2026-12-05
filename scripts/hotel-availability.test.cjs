@@ -14,6 +14,7 @@ require.extensions[".ts"] = (module, filename) => {
 const { addStayDays, cairoToday, missingChildAges, readStayQuery, stayIssue, stayQuery, stayNights, formatStayNights, sameStayQuote, exactStayRequest } = require("../lib/hotel-stay.ts");
 const { getDemoCalendar, saveDemoCalendar, demoSearch, demoQuote, demoHotel } = require("../lib/hotel-availability-demo.ts");
 const stay = { check_in: "2026-11-20", check_out: "2026-11-22", adults: 4, children: 1 };
+const agedStay = { ...stay, child_ages: [7] };
 const category = "egyptian-resident";
 const today = "2026-11-20";
 
@@ -91,11 +92,11 @@ test("demo search excludes a stay when just one occupied night closes and prices
     { from: "2026-11-22", to: "2026-11-23", available_units: 0 },
   ], storage, today);
   saveDemoCalendar("demo-family", 0, [{ from: "2026-11-22", to: "2026-11-23", available_units: 0 }], storage, today);
-  const results = demoSearch("SHARM_EL_SHEIKH", stay, category, 1, storage, today);
+  const results = demoSearch("SHARM_EL_SHEIKH", agedStay, category, 1, storage, today);
   assert.equal(results.data[0].stay_offer.total, "26400.00");
-  assert.equal(demoSearch("SHARM_EL_SHEIKH", stay, "other", 1, storage, today).data[0].stay_offer.total, "500.00");
-  assert.equal(demoSearch("SHARM_EL_SHEIKH", { ...stay, check_out: "2026-11-23" }, category, 1, storage, today).meta.total, 0);
-  const quoted = demoQuote(demoHotel.id, stay, category, results.data[0].stay_offer.rooms, [{ addon_id: "demo-upgrade", quantity: 1 }], storage, today);
+  assert.equal(demoSearch("SHARM_EL_SHEIKH", agedStay, "other", 1, storage, today).data[0].stay_offer.total, "500.00");
+  assert.equal(demoSearch("SHARM_EL_SHEIKH", { ...agedStay, check_out: "2026-11-23" }, category, 1, storage, today).meta.total, 0);
+  const quoted = demoQuote(demoHotel.id, agedStay, category, results.data[0].stay_offer.rooms, [{ addon_id: "demo-upgrade", quantity: 1 }], storage, today);
   assert.equal(quoted.total, "28200.00");
   assert.equal(quoted.available_room_types.find(r => r.room_id === "demo-double").max_quantity, 5);
 });
@@ -135,7 +136,7 @@ test("calendar partial override updates and clears one currency and stale saves 
 });
 
 test("revalidation detects a changed nightly price even when the total is unchanged", () => {
-  const quote = demoQuote(demoHotel.id, stay, category, undefined, undefined, new Map(), today);
+  const quote = demoQuote(demoHotel.id, agedStay, category, undefined, undefined, new Map(), today);
   assert.ok(sameStayQuote(quote, { ...quote, quoted_at: "2026-11-21T00:00:00Z", rooms: [...quote.rooms].reverse() }));
   const changed = structuredClone(quote);
   changed.rooms[0].nightly_rates[0].unit_rate = "4500.00";
@@ -182,7 +183,7 @@ test("a calendar-aware content update sends existing room IDs and explicit delet
 
 test("a dated cart uses the quote once and never uses an old rate or another currency", () => {
   const { calculateHotelLineCost } = require("../lib/cart-pricing.ts");
-  const quote = demoQuote(demoHotel.id, stay, category, undefined, undefined, new Map(), today);
+  const quote = demoQuote(demoHotel.id, agedStay, category, undefined, undefined, new Map(), today);
   const hotel = { pricePerNight: 500, stayQuote: quote, stayQuoteCurrent: true };
   assert.equal(calculateHotelLineCost(hotel, 99), 24400);
   assert.ok(Number.isNaN(calculateHotelLineCost({ ...hotel, stayQuoteCurrent: false }, 2)));
@@ -344,4 +345,89 @@ test("editing occupancy patches only changed room limits and verifies zero and c
   assert.deepEqual([...writes[1].keys()].sort(), ["rooms", "rooms_write_mode"]);
   assert.equal(writes[1].get("rooms_write_mode"), "by_id");
   assert.deepEqual(JSON.parse(writes[1].get("rooms")), [{ id: "demo-double", child_capacity: 0, children_under_3_capacity: null }]);
+});
+
+test("room pricing writes distinguish zero, omitted tariffs, and clearing the policy", async t => {
+  const { updateHotelRoomOccupancy } = require("../lib/hotel-service.ts");
+  const hotel = structuredClone(demoHotel);
+  const room = hotel.rooms[0];
+  Object.assign(room, { free_child_count: null, extra_child_nightly_rate: null, extra_child_nightly_rate_egp: null });
+  const writes = [];
+  let persist = false;
+  t.mock.method(globalThis, "fetch", async (_url, init) => {
+    if (init.method !== "PATCH") return Response.json(hotel);
+    const [entry] = JSON.parse(init.body.get("rooms"));
+    writes.push(entry);
+    if (persist) Object.assign(room, entry, entry.free_child_count === null ? {
+      extra_child_nightly_rate: null, extra_child_nightly_rate_egp: null,
+    } : {});
+    return Response.json({ id: hotel.id });
+  });
+
+  const change = { freeChildCount: 0, extraChildNightlyRate: "15", extraChildNightlyRateEgp: "0" };
+  await assert.rejects(updateHotelRoomOccupancy(hotel.id, room.id, change), { status: 409 });
+  persist = true;
+  const saved = await updateHotelRoomOccupancy(hotel.id, room.id, change);
+  assert.equal(saved.freeChildCount, 0);
+  assert.equal(saved.extraChildNightlyRate, "15.00");
+  assert.equal(saved.extraChildNightlyRateEgp, "0.00");
+  assert.deepEqual(writes[1], { id: room.id, free_child_count: 0, extra_child_nightly_rate: "15.00", extra_child_nightly_rate_egp: "0.00" });
+  assert.equal((await updateHotelRoomOccupancy(hotel.id, room.id, { capacity: 3 })).extraChildNightlyRate, "15.00");
+  assert.deepEqual(writes[2], { id: room.id, capacity: 3 });
+  const cleared = await updateHotelRoomOccupancy(hotel.id, room.id, { freeChildCount: null });
+  assert.equal(cleared.extraChildNightlyRate, undefined);
+  assert.equal(cleared.freeChildCount, undefined);
+  assert.deepEqual(writes[3], { id: room.id, free_child_count: null });
+});
+
+test("room pricing rejects an allowance above the effective child capacity", () => {
+  const { validateHotelChildPricing } = require("../lib/hotel-child-pricing.ts");
+  assert.ok(validateHotelChildPricing({ capacity: 4, childCapacity: 2, freeChildCount: 3 }));
+  assert.ok(validateHotelChildPricing({ capacity: 2, freeChildCount: 3 }));
+  assert.ok(validateHotelChildPricing({ capacity: 4, freeChildCount: 0, extraChildNightlyRate: "1.999" }));
+  assert.equal(validateHotelChildPricing({ capacity: 2, childCapacity: 0, freeChildCount: 0 }), undefined);
+});
+
+test("demo exact quotes apply the free allowance to each room every night", () => {
+  const request = { ...stay, adults: 1, children: 2, child_ages: [4, 8] };
+  const oneRoom = [{ room_id: "demo-family", quantity: 1 }];
+  const usd = demoQuote(demoHotel.id, request, "other", oneRoom, [], new Map(), today);
+  assert.equal(usd.extra_children_total, "30.00");
+  assert.equal(usd.total, "330.00");
+  assert.deepEqual(usd.rooms[0].extra_children, { count: 1, unit_nightly_rate: "15.00", subtotal: "30.00" });
+  const egp = demoQuote(demoHotel.id, request, category, oneRoom, [], new Map(), today);
+  assert.equal(egp.extra_children_total, "1200.00");
+  const twoRooms = [{ room_id: "demo-family", quantity: 2 }];
+  const override = demoQuote(demoHotel.id, request, "other", twoRooms, [], new Map(), today);
+  assert.equal(override.extra_children_total, "0.00");
+  assert.equal(override.total, "600.00");
+  assert.equal(override.rooms[0].quantity, 2);
+  assert.equal(demoQuote(demoHotel.id, request, "other", undefined, [], new Map(), today).total, "330.00");
+});
+
+test("exact room limits reject unsafe distributions even if total capacity covers the party", () => {
+  const selection = [{ room_id: "demo-double", quantity: 1 }, { room_id: "demo-family", quantity: 1 }];
+  const request = { ...stay, adults: 2, children: 3, child_ages: [0, 0, 0] };
+  assert.throws(() => demoQuote(demoHotel.id, request, category, selection, [], new Map(), today), { code: "ROOM_CAPACITY_EXCEEDED" });
+  const mixed = demoQuote(demoHotel.id, { ...request, child_ages: [0, 0, 8] }, category, selection, [], new Map(), today);
+  assert.deepEqual(mixed.rooms.map(({ room_id, quantity }) => ({ room_id, quantity })), selection);
+});
+
+test("a missing surcharge tariff only affects stays with a child over the allowance", () => {
+  const selection = [{ room_id: "demo-double", quantity: 1 }];
+  const noChildren = { ...stay, adults: 2, children: 0 };
+  const withChild = { ...stay, adults: 1, children: 1, child_ages: [4] };
+  assert.equal(demoQuote(demoHotel.id, noChildren, category, selection, [], new Map(), today).total, "10000.00");
+  const missing = demoQuote(demoHotel.id, withChild, category, selection, [], new Map(), today);
+  assert.equal(missing.extra_children_total, null);
+  assert.equal(missing.total, null);
+  assert.equal(missing.pricing_status, "ON_REQUEST");
+  assert.equal(demoQuote(demoHotel.id, withChild, category, undefined, [], new Map(), today).total, "14400.00");
+  assert.equal(demoQuote(demoHotel.id, withChild, "other", selection, [], new Map(), today).total, "220.00");
+});
+
+test("checkout detects changed child fees even when the exact total is unchanged", () => {
+  const quote = demoQuote(demoHotel.id, { ...stay, children: 0 }, category, undefined, [], new Map(), today);
+  assert.equal(sameStayQuote(quote, { ...quote, extra_children_total: "0.00" }), true);
+  assert.equal(sameStayQuote(quote, { ...quote, extra_children_total: "10.00" }), false);
 });

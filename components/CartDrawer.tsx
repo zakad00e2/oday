@@ -10,7 +10,7 @@ import {
   getCartHotelSelectedRooms,
 } from "@/lib/cart-hotel";
 import { useCart } from "@/lib/cart-context";
-import { cartHotelEditHref, getCartHotelNights, getCartHotelRoomPrice, getCartHotelUpgradeTotal, hasDatedHotelPrice } from "@/lib/cart-hotel-stay";
+import { cartHotelEditHref, getCartHotelExtraChildrenPrice, getCartHotelNights, getCartHotelRoomPrice, getCartHotelUpgradeTotal, hasDatedHotelPrice } from "@/lib/cart-hotel-stay";
 import { hotelAvailabilityDemo } from "@/lib/hotel-availability-service";
 import {
   calculateHotelLineCost,
@@ -86,6 +86,7 @@ export default function CartDrawer() {
   const hotelRoomCount = cart.hotel ? getCartHotelRoomCount(cart.hotel) : 0;
   const hotelNights = getCartHotelNights(cart.hotel, cart.nights);
   const hotelCost = cart.hotel ? calculateHotelLineCost(cart.hotel, hotelNights) : 0;
+  const childFee = getCartHotelExtraChildrenPrice(cart.hotel);
   const getTripAddOnQuantity = (
     trip: typeof cart.trips[number],
     addOn: NonNullable<typeof cart.trips[number]["selectedAddOns"]>[number],
@@ -319,6 +320,10 @@ export default function CartDrawer() {
                     </div>
                   )}
 
+                  {childFee !== undefined && <div className="flex items-center justify-between gap-3 px-4 py-2 text-xs text-slate-700">
+                    <span>{isAr ? "رسوم الأطفال الإضافيين" : "Extra child fees"}</span>
+                    <span className="shrink-0 font-semibold">{formatPrice(childFee, lang)}</span>
+                  </div>}
                   <div className="px-4 py-3 flex items-center justify-between border-t border-[#F1F5F9]">
                     <div className="flex items-center gap-1.5">
                       <span className="text-xs text-[#64748B]">{d.total}</span>

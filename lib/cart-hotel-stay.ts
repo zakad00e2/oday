@@ -1,6 +1,6 @@
 import type { CartHotel } from "./cart-context";
 import { getCartHotelAddOnCount, type CartHotelAddOn, type CartHotelRoomSelection } from "./cart-hotel";
-import { stayMoney, stayNights, stayQuery, type StayQuote } from "./hotel-stay";
+import { getStayExtraChildrenPrice, stayMoney, stayNights, stayQuery, type StayQuote } from "./hotel-stay";
 
 type QuotedHotel = { stayQuote?: StayQuote; stayQuoteCurrent?: boolean; requiresStayQuote?: boolean };
 
@@ -10,6 +10,10 @@ export function hasDatedHotelPrice(hotel?: QuotedHotel | null) {
 
 export function getCartStayTotal(hotel: QuotedHotel) {
   return hotel.stayQuoteCurrent === false ? NaN : stayMoney(hotel.stayQuote?.total ?? null);
+}
+
+export function getCartHotelExtraChildrenPrice(hotel: QuotedHotel | null | undefined) {
+  return hotel?.stayQuoteCurrent === false ? undefined : getStayExtraChildrenPrice(hotel?.stayQuote);
 }
 
 export function getCartHotelNights(hotel: CartHotel | null, fallback: number) {

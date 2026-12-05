@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import FlexibleImage from "@/components/FlexibleImage";
 import type { CartHotel } from "@/lib/cart-context";
-import { getCartHotelRoomPrice, getCartHotelUpgradeTotal, hasDatedHotelPrice } from "@/lib/cart-hotel-stay";
+import { getCartHotelExtraChildrenPrice, getCartHotelRoomPrice, getCartHotelUpgradeTotal, hasDatedHotelPrice } from "@/lib/cart-hotel-stay";
 import {
   getCartHotelAddOnCount,
   getCartHotelSelectedRoomName,
@@ -50,6 +50,7 @@ export default function CartHotelSummaryCard({
   className,
 }: CartHotelSummaryCardProps) {
   const { formatPrice, formatPriceWithSign } = useVisitorPricing();
+  const childFee = getCartHotelExtraChildrenPrice(hotel);
   return (
     <div
       className={`rounded-2xl border border-[#e2e8f0] bg-white overflow-hidden${
@@ -142,6 +143,10 @@ export default function CartHotelSummaryCard({
         </div>
       ) : null}
 
+      {childFee !== undefined && <div className="flex items-center justify-between gap-3 px-4 py-2 text-xs text-slate-700">
+        <span>{lang === "ar" ? "رسوم الأطفال الإضافيين" : "Extra child fees"}</span>
+        <span className="shrink-0 font-semibold">{formatPrice(childFee, lang)}</span>
+      </div>}
       <div className="flex items-center justify-between border-t border-[#F1F5F9] px-4 py-3">
         <span className="text-xs text-[#64748b]">{labels.estimatedTotal}</span>
         <span className="text-sm font-semibold text-[#0f172a]">
