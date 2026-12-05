@@ -32,11 +32,11 @@
 
 **Interfaces:** `HotelChildPricing` contains `freeChildCount?: number | null`, `extraChildNightlyRate?: string | null`, `extraChildNightlyRateEgp?: string | null`. `validateHotelChildPricing(room)` returns an Arabic validation message or `undefined`. `updateHotelRoomOccupancy(hotelId, roomId, changes)` also accepts the child policy fields.
 
-- [ ] Extend the multipart contract test with a two-tariff write, zero allowance, clearing a policy, unconfirmed persistence and unrelated capacity-only writes. Assert capacity 2 with free allowance 3 fails validation.
-- [ ] Run `npm run test:hotel-availability` and confirm the new assertions fail for missing policy support.
-- [ ] Implement normalization and validation in `lib/hotel-child-pricing.ts`. Normalize API strings and numbers without conflating zero with null. Map the policy in create, full edit, duplication and targeted room occupancy writes.
-- [ ] Reuse a child pricing field group in both admin editors. Read the resulting capacities when validating, preserve drafts on a failed write and verify response values before clearing the draft.
-- [ ] Run `npm run test:hotel-availability` and targeted lint, then commit the admin and service changes.
+- [x] Extend the multipart contract test with a two-tariff write, zero allowance, clearing a policy, unconfirmed persistence and unrelated capacity-only writes. Assert capacity 2 with free allowance 3 fails validation.
+- [x] Run `npm run test:hotel-availability` and confirm the new assertions fail for missing policy support.
+- [x] Implement normalization and validation in `lib/hotel-child-pricing.ts`. Normalize API strings and numbers without conflating zero with null. Map the policy in create, full edit, duplication and targeted room occupancy writes.
+- [x] Reuse a child pricing field group in both admin editors. Read the resulting capacities when validating, preserve drafts on a failed write and verify response values before clearing the draft.
+- [x] Run `npm run test:hotel-availability` and targeted lint, then commit the admin and service changes.
 
 ### Task 2: Distribution and quote demo
 
@@ -44,11 +44,11 @@
 
 **Interfaces:** `StayRoomOccupancy` supplies quote room capacity limits in snake case. `allocateHotelRooms(guests, units)` returns per-unit child counts or `null`. Its priced mode also excludes missing surcharge rates when seeking a fully priced allocation. `StayQuote` carries optional `extra_children_total` and `rooms[].extra_children`.
 
-- [ ] Add assertions for a feasible mixed-room selection, an invalid aggregate-only selection, a one-adult multi-room stay, one or two children on either side of the free allowance, multi-night fees, independent currencies, a missing tariff with and without a fee, and a same-total checkout quote with a changed child-fee breakdown.
-- [ ] Run `npm run test:hotel-availability` and confirm the new assertions fail for missing allocation and pricing support.
-- [ ] Implement bounded, memoized allocation by adult count and each age-band count. Use one copy per selected room, require each copy to receive a guest, and stop on the first successful arrangement for feasibility checks. In the demo, compare priced feasible recommendations including fees before falling back to on-request and preserve exact room quantities. Apply the same demo quote function to search and guest calendar.
-- [ ] Add the optional quote fields and include the normalized surcharge data in `sameStayQuote`, accepting older quotes without a surcharge.
-- [ ] Run `npm run test:hotel-availability`, `npm run test:cart-hotel` and targeted lint, then commit the domain and demo changes.
+- [x] Add assertions for a feasible mixed-room selection, an invalid aggregate-only selection, a one-adult multi-room stay, one or two children on either side of the free allowance, multi-night fees, independent currencies, a missing tariff with and without a fee, and a same-total checkout quote with a changed child-fee breakdown.
+- [x] Run `npm run test:hotel-availability` and confirm the new assertions fail for missing allocation and pricing support.
+- [x] Implement bounded, memoized allocation by adult count and each age-band count. Use one copy per selected room, require each copy to receive a guest, and stop on the first successful arrangement for feasibility checks. In the demo, compare priced feasible recommendations including fees before falling back to on-request and preserve exact room quantities. Apply the same demo quote function to search and guest calendar.
+- [x] Add the optional quote fields and include the normalized surcharge data in `sameStayQuote`, accepting older quotes without a surcharge.
+- [x] Run `npm run test:hotel-availability`, `npm run test:cart-hotel` and targeted lint, then commit the domain and demo changes.
 
 ### Task 3: Editable selection, quote summary and handoff
 
@@ -56,7 +56,14 @@
 
 **Interfaces:** Consume `allocateHotelRooms` using quote capacity limits. Add `getCartHotelExtraChildrenPrice` for the current stay's surcharge, returning an absent value when the quote has no surcharge line.
 
-- [ ] Preview a local dated stay with a surcharge and manually adjust the suggested room quantities. Check unsupported combinations and whether the quote and cart explain the child charge.
-- [ ] Keep the manual selection editable on a rejected quote. Requote feasible edits, preserve the chosen rooms, and display capacity and stock feedback. Show the surcharge in the dated quote, cart and checkout and use the current quote total for pricing. Handle exact-capacity conflicts in checkout's room editing recovery.
-- [ ] Write the backend handoff with wire examples, compatibility and error behavior, pricing and allocation decisions, deployment order and measurable staging checks.
-- [ ] Verify the guest flow in a real browser in Arabic and English, including an invalid edit and correction, multiple rooms, and surcharge display in the cart. Verify an admin save with an isolated API fixture. Run `npm run test:hotel-availability`, `npm run test:cart-hotel`, changed-file lint and `npx tsc --noEmit`. Review the final branch diff and commit the guest flow and handoff.
+- [x] Preview a local dated stay with a surcharge and manually adjust the suggested room quantities. Check unsupported combinations and whether the quote and cart explain the child charge.
+- [x] Keep the manual selection editable on a rejected quote. Requote feasible edits, preserve the chosen rooms, and display capacity and stock feedback. Show the surcharge in the dated quote, cart and checkout and use the current quote total for pricing. Handle exact-capacity conflicts in checkout's room editing recovery.
+- [x] Write the backend handoff with wire examples, compatibility and error behavior, pricing and allocation decisions, deployment order and measurable staging checks.
+- [x] Verify the guest flow in a real browser in Arabic and English, including an invalid edit and correction, multiple rooms, and surcharge display in the cart. Verify an admin save with an isolated API fixture. Run `npm run test:hotel-availability`, `npm run test:cart-hotel`, changed-file lint and `npx tsc --noEmit`. Review the final branch diff and commit the guest flow and handoff.
+
+## Verification
+
+- All 60 repository tests passed. TypeScript and lint for the changed files passed.
+- The browser verified the recommended fee, rejected an undersized edit, and saved an alternative two-room selection with its new fee. The fee also rendered in Arabic in a mobile viewport.
+- The admin browser check rejected an allowance above the child capacity, saved both tariff fields to the isolated fixture, and reopened the room with the confirmed values.
+- Live backend deployment and staging checks are covered by the backend handoff.
