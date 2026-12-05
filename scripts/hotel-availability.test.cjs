@@ -18,6 +18,26 @@ const agedStay = { ...stay, child_ages: [7] };
 const category = "egyptian-resident";
 const today = "2026-11-20";
 
+test("option photos are attached to their multipart row, including photo-only upgrade edits", async (t) => {
+  const { createEmptyHotelInput, createHotelRecord, updateHotel } = require("../lib/hotel-service.ts");
+  const { addons } = createHotelRecord({ ...demoHotel, addons: [{ ...demoHotel.addons[0], photos: [{ id: "old", url: "/images/hotel-booking.jpeg" }] }] });
+  assert.deepEqual(addons[0].photos, [{ id: "old", url: "/images/hotel-booking.jpeg" }]);
+  const option = { price: 30, priceEgp: 100, nameAr: "غرفة", nameEn: "Room", descriptionAr: "", descriptionEn: "" };
+  const upgrade = { ...option, id: "upgrade" };
+  const file = new File(["image"], "room.jpg", { type: "image/jpeg" });
+  const fetchMock = t.mock.method(globalThis, "fetch", async () => Response.json(demoHotel));
+  await updateHotel(demoHotel.id, {
+    ...createEmptyHotelInput(),
+    rooms: [{ ...option, capacity: 2, photoOrder: [{ file, url: "blob:draft" }] }],
+    addons: [{ ...upgrade, photoOrder: [] }],
+  }, undefined, { deleteRoomIds: [], previousAddons: [upgrade] });
+  const body = fetchMock.mock.calls[0].arguments[1].body;
+  assert.deepEqual(JSON.parse(body.get("rooms"))[0].photo_order, [{ upload_field: "roomPhotos[0][0]" }]);
+  assert.equal(body.get("roomPhotos[0][0]").name, "room.jpg");
+  assert.equal(body.get("addons_write_mode"), "by_id");
+  assert.deepEqual(JSON.parse(body.get("addons"))[0].photo_order, []);
+});
+
 test("room capacity distinguishes each room's adults, children, and configured ages", () => {
   const { createHotelRecord } = require("../lib/hotel-service.ts");
   const { formatHotelRoomCapacity } = require("../lib/hotel-room-capacity.ts");

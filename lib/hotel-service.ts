@@ -77,7 +77,11 @@ export interface ApiHotelRoomTranslation {
   description?: string;
 }
 
+export type HotelOptionPhoto = { id: string; url: string };
+export type HotelOptionPhotoDraft = HotelOptionPhoto | { file: File; url: string };
+
 export interface ApiHotelRoom {
+  photos?: HotelOptionPhoto[];
   id?: string;
   capacity: string | number | null;
   adult_capacity?: number | null;
@@ -107,6 +111,7 @@ export interface ApiHotelAddonTranslation {
 }
 
 export interface ApiHotelAddon {
+  photos?: HotelOptionPhoto[];
   id?: string;
   price: string;
   price_egp?: string | number | null;
@@ -150,6 +155,7 @@ export interface ApiHotelListResponse {
 }
 
 export interface HotelRoomRecord extends HotelChildPricing {
+  photos?: HotelOptionPhoto[];
   id: string;
   idIsSynthetic?: boolean;
   capacity: number;
@@ -167,6 +173,7 @@ export interface HotelRoomRecord extends HotelChildPricing {
 }
 
 export interface HotelAddonRecord {
+  photos?: HotelOptionPhoto[];
   id: string;
   idIsSynthetic?: boolean;
   price: number;
@@ -213,6 +220,7 @@ export interface HotelRecord {
 }
 
 export interface HotelMutationRoomInput extends HotelChildPricing {
+  photoOrder?: HotelOptionPhotoDraft[];
   id?: string;
   capacity: number;
   adultCapacity?: number;
@@ -229,6 +237,7 @@ export interface HotelMutationRoomInput extends HotelChildPricing {
 }
 
 export interface HotelMutationAddonInput {
+  photoOrder?: HotelOptionPhotoDraft[];
   id?: string;
   price: number;
   priceEgp?: number | null;
@@ -617,6 +626,7 @@ export function createHotelRecord(apiHotel: ApiHotel): HotelRecord {
     ratingValue: apiHotel.rating,
     youtubeVideoUrl: apiHotel.youtube_video_url ?? "",
     rooms: (apiHotel.rooms ?? []).map((room, index) => ({
+      photos: readOptionPhotos(room.photos),
       id: room.id ?? `room-${index + 1}`,
       idIsSynthetic: !room.id,
       capacity: parseNumber(room.capacity),
@@ -652,6 +662,7 @@ export function createHotelRecord(apiHotel: ApiHotel): HotelRecord {
       ),
     })),
     addons: (apiHotel.addons ?? []).map((addon, index) => ({
+      photos: readOptionPhotos(addon.photos),
       id: addon.id ?? `addon-${index + 1}`,
       idIsSynthetic: !addon.id,
       price: parsePrice(addon.price) ?? Number.NaN,
@@ -746,13 +757,31 @@ function serializeAddon(addon: HotelMutationAddonInput, byId = false) {
   };
 }
 
+function readOptionPhotos(photos: HotelOptionPhoto[] | undefined) {
+  return Array.isArray(photos) ? photos.filter(photo => photo && typeof photo.id === "string" && photo.id &&
+    typeof photo.url === "string" && /^(https?:\/\/|\/(?!\/))/i.test(photo.url)) : undefined;
+}
+
+function writeOptionPhotos(formData: FormData, photos: HotelOptionPhotoDraft[] | undefined, prefix: string) {
+  return photos?.map((photo, index) => {
+    if ("id" in photo) return { asset_id: photo.id };
+    const uploadField = `${prefix}[${index}]`;
+    formData.append(uploadField, photo.file, photo.file.name);
+    return { upload_field: uploadField };
+  });
+}
+
 function setAddonFormFields(formData: FormData, addons: HotelMutationAddonInput[], previous?: HotelMutationAddonInput[]) {
+  const serializeWrite = (addon: HotelMutationAddonInput, index: number) => ({
+    ...serializeAddon(addon, previous !== undefined),
+    photo_order: writeOptionPhotos(formData, addon.photoOrder, `addonPhotos[${index}]`),
+  });
   if (!previous) {
-    formData.set("addons", JSON.stringify(addons.map(addon => serializeAddon(addon))));
+    formData.set("addons", JSON.stringify(addons.map(serializeWrite)));
     return;
   }
 
-  const unchanged = previous.length === addons.length && previous.every((addon, index) =>
+  const unchanged = previous.length === addons.length && addons.every(addon => addon.photoOrder === undefined) && previous.every((addon, index) =>
     JSON.stringify(serializeAddon(addon, true)) === JSON.stringify(serializeAddon(addons[index], true)),
   );
   if (unchanged) return;
@@ -763,14 +792,14 @@ function setAddonFormFields(formData: FormData, addons: HotelMutationAddonInput[
 
   const previousById = new Map(previous.map(addon => [addon.id, JSON.stringify(serializeAddon(addon, true))]));
   const currentIds = new Set(addons.map(addon => addon.id));
-  const updates = addons.map(addon => serializeAddon(addon, true)).filter(addon =>
-    !addon.id || previousById.get(addon.id) !== JSON.stringify(addon),
+  const updates = addons.filter(addon => !addon.id || addon.photoOrder !== undefined ||
+    previousById.get(addon.id) !== JSON.stringify(serializeAddon(addon, true)),
   );
   const deletions = previous.filter(addon => !currentIds.has(addon.id)).map(addon => addon.id);
   if (!updates.length && !deletions.length) return;
 
   formData.set("addons_write_mode", "by_id");
-  if (updates.length) formData.set("addons", JSON.stringify(updates));
+  if (updates.length) formData.set("addons", JSON.stringify(updates.map(serializeWrite)));
   if (deletions.length) formData.set("delete_addon_ids", JSON.stringify(deletions));
 }
 
@@ -804,7 +833,9 @@ function buildCreateFormData(
       Facilities: facilitiesEn,
     },
   ];
-  const rooms = input.rooms.map((room) => ({
+  const formData = new FormData();
+  const rooms = input.rooms.map((room, index) => ({
+    photo_order: writeOptionPhotos(formData, room.photoOrder, `roomPhotos[${index}]`),
     ...(roomUpdate && room.id ? { id: room.id } : {}),
     capacity: String(Math.max(1, room.capacity)),
     ...(room.adultCapacity !== undefined ? { adult_capacity: room.adultCapacity, child_capacity: room.childCapacity, children_under_3_capacity: room.childrenUnder3Capacity, children_under_6_capacity: room.childrenUnder6Capacity, children_6_to_12_capacity: room.children6To12Capacity } : {}),
@@ -824,8 +855,6 @@ function buildCreateFormData(
       },
     ],
   }));
-  const formData = new FormData();
-
   formData.set("slug", enSlug);
   formData.set("destination", input.destination);
   formData.set("initial_price", String(Math.max(0, input.initialPrice)));

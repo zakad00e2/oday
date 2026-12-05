@@ -15,17 +15,20 @@ export const demoHotel: ApiHotel = {
   ],
   assets: [{ kind: "HOTEL_MAIN_IMAGE", url: "/images/hotels-hero-sea-room.png" }],
   rooms: [
-    { id: "demo-double", capacity: "2", adult_capacity: 2, child_capacity: 1, children_under_3_capacity: 1,
+    { id: "demo-double", photos: [{ id: "demo-double-photo", url: "/images/hotels-hero-sea-room.png" }, { id: "demo-double-photo-2", url: "/images/hotel-booking.jpeg" }],
+      capacity: "2", adult_capacity: 2, child_capacity: 1, children_under_3_capacity: 1,
       free_child_count: 0, extra_child_nightly_rate: "10.00", price: "100", price_egp: "5000", translations: [
       { language: "ar", name: "غرفة مزدوجة", description: "غرفة تجريبية تتسع لشخصين." }, { language: "en", name: "Double room", description: "A sample room for two guests." },
     ] },
-    { id: "demo-family", capacity: "3", adult_capacity: 3, child_capacity: 2, children_under_3_capacity: 1,
+    { id: "demo-family", photos: [{ id: "demo-family-photo", url: "/images/hotel-booking.jpeg" }, { id: "demo-family-photo-2", url: "/images/hotels-hero-sea-room.png" }],
+      capacity: "3", adult_capacity: 3, child_capacity: 2, children_under_3_capacity: 1,
       free_child_count: 1, extra_child_nightly_rate: "15.00", extra_child_nightly_rate_egp: "600.00",
       price: "150", price_egp: "7200", translations: [
       { language: "ar", name: "غرفة عائلية", description: "غرفة تجريبية تتسع لثلاثة أشخاص." }, { language: "en", name: "Family room", description: "A sample room for three guests." },
     ] },
   ],
-  addons: [{ id: "demo-upgrade", price: "20", price_egp: "900", translations: [
+  addons: [{ id: "demo-upgrade", photos: [{ id: "demo-upgrade-photo", url: "/images/hotels-hero-sunset.png" }],
+    price: "20", price_egp: "900", translations: [
     { language: "ar", name: "ترقية إطلالة البحر", description: "ترقية تجريبية لإطلالة على البحر." }, { language: "en", name: "Sea view upgrade", description: "A sample upgrade to a sea view." },
   ] }],
 };

@@ -1,5 +1,24 @@
 # Hotel Image Backend Spec
 
+## Room and upgrade photos
+
+Each room type and upgrade owns an ordered photo gallery. Return `photos: [{ "id": "asset-id", "url": "https://…" }]` on each applicable `rooms[]` and `addons[]` row in the hotel list, hotel detail, dated search hotel data, and hotel create/update responses. Return an empty array after a gallery has been cleared. The guest page displays these assets independently of the hotel's main gallery.
+
+The existing hotel multipart create and update requests include the desired photo order inside the affected option row. An edited option uses its existing `id` through `rooms_write_mode=by_id` or `addons_write_mode=by_id`. An option created in the same request has no ID yet and receives its gallery as part of that write.
+
+```text
+rooms[0].photo_order = [{"asset_id":"room-asset-9"},{"upload_field":"roomPhotos[0][1]"}]
+addons[0].photo_order = [{"upload_field":"addonPhotos[0][0]"}]
+roomPhotos[0][1] = <binary JPEG file>
+addonPhotos[0][0] = <binary WEBP file>
+```
+
+`rooms` and `addons` remain JSON multipart fields. Each `upload_field` value references one exact multipart file part. Its indices identify a row in the submitted JSON array and the position in that row's `photo_order`. A photo-only upgrade update includes the affected row. A missing `photo_order` preserves that option's gallery. An empty `photo_order` clears it. A supplied list is the complete desired order. Unlisted existing assets are removed from that option once the write succeeds.
+
+Accept JPEG, PNG and WebP with a limit of 10 photos per option and 5 MiB per uploaded file. Validate the actual media format and file size. Verify that retained asset IDs belong to the target room or upgrade and that each new file part is used once by its owning option. Reject missing, reused, unknown or foreign references. Store photo metadata and updates to the parent option atomically. If persistence fails, preserve the previous gallery and clean up staged uploads. Keep stable IDs on retained photos and delete detached files only when they have no remaining references. Return newly saved photos in order with stable IDs and displayable URLs.
+
+On staging, create a room and upgrade with images in the same request and confirm each gets its own gallery. Edit an upgrade's photos without changing its price, keep one existing asset while appending another, clear a gallery, and reload each updated option. Confirm that editing an unrelated field preserves photos and that a foreign asset reference or invalid file leaves the existing gallery intact.
+
 ## الهدف
 
 تمكين تعديل صور الفندق بشكل صحيح من لوحة التحكم بدون:

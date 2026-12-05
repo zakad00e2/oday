@@ -8,6 +8,7 @@ import DualPriceInputs from "@/components/admin/DualPriceInputs";
 import HotelRoomCalendar from "@/components/admin/HotelRoomCalendar";
 import HotelRoomCapacityDialog from "@/components/admin/HotelRoomCapacityDialog";
 import HotelRoomChildPricingFields from "@/components/admin/HotelRoomChildPricingFields";
+import HotelOptionPhotoFields from "@/components/admin/HotelOptionPhotoFields";
 import { hotelChildPricingKeys, normalizeHotelChildRate, pickHotelChildPricing, restoreHotelChildPricingDraft,
   validateHotelChildPricing, type HotelChildPricing } from "@/lib/hotel-child-pricing";
 import { hotelAvailabilityDemo, hotelCalendarEnabled as calendarEnabled } from "@/lib/hotel-availability-service";
@@ -31,11 +32,13 @@ import {
   type HotelMealPlan,
   type HotelMutationAddonInput,
   type HotelMutationInput,
+  type HotelOptionPhotoDraft,
   type HotelRecord,
   type HotelRoomRecord,
 } from "@/lib/hotel-service";
 
 interface Room extends HotelChildPricing {
+  photos?: HotelOptionPhotoDraft[];
   id?: string;
   capacity?: number;
   adultCapacity?: number;
@@ -52,6 +55,7 @@ interface Room extends HotelChildPricing {
 }
 
 interface RoomAddOn {
+  photos?: HotelOptionPhotoDraft[];
   id?: string;
   nameAr: string;
   nameEn: string;
@@ -364,6 +368,7 @@ function extractCapacity(...values: string[]) {
 
 function mapHotelRoomRecordToRoom(room: HotelRoomRecord): Room {
   return {
+    photos: room.photos,
     ...pickHotelChildPricing(room),
     id: room.idIsSynthetic ? undefined : room.id,
     capacity: room.capacity,
@@ -415,6 +420,7 @@ function mapHotelRecordToHotel(hotel: HotelRecord): Hotel {
     })),
     rooms: hotel.rooms.map(mapHotelRoomRecordToRoom),
     roomAddOns: hotel.addons.map((addon) => ({
+      photos: addon.photos,
       id: addon.idIsSynthetic ? undefined : addon.id,
       nameAr: addon.nameAr,
       nameEn: addon.nameEn,
@@ -467,6 +473,35 @@ function mapAddonToMutationInput(addOn: RoomAddOn): HotelMutationAddonInput {
     descriptionAr: addOn.descriptionAr.trim(),
     descriptionEn: addOn.descriptionEn.trim() || addOn.descriptionAr.trim(),
   };
+}
+
+function changedPhotoOrder(option: Room | RoomAddOn, previous?: Room | RoomAddOn) {
+  const photos = option.photos ?? [];
+  const original = previous?.photos ?? [];
+  const same = photos.length === original.length && photos.every((photo, index) => {
+    const saved = original[index];
+    return photo === saved || ("id" in photo && "id" in saved && photo.id === saved.id);
+  });
+  return same ? undefined : photos;
+}
+
+function optionPhotosRetained(
+  changes: HotelMutationInput["rooms"] | HotelMutationInput["addons"],
+  saved: (Room | RoomAddOn)[],
+  previous: (Room | RoomAddOn)[] = [],
+) {
+  return changes.every(({ photoOrder, id, nameAr, nameEn }) => {
+    if (!photoOrder) return true;
+    const matches = saved.filter(option => id ? option.id === id : option.nameAr === nameAr && option.nameEn === nameEn);
+    const photos = matches[0]?.photos;
+    const previousPhotos = id ? previous.find(option => option.id === id)?.photos ?? [] : [];
+    const previousIds = new Set(previousPhotos.flatMap(photo => "id" in photo ? [photo.id] : []));
+    const distinct = new Set(photos?.flatMap(photo => "id" in photo ? [photo.id] : [])).size;
+    return matches.length === 1 && photos?.length === photoOrder.length && distinct === photoOrder.length && photos.every((photo, index) => {
+      const expected = photoOrder[index];
+      return "id" in photo && ("id" in expected ? photo.id === expected.id : !previousIds.has(photo.id));
+    });
+  });
 }
 
 function mapHotelToMutationInput(hotel: Omit<Hotel, "id">): HotelMutationInput | null {
@@ -551,6 +586,15 @@ export default function AdminHotels() {
   const [calendarHotel, setCalendarHotel] = useState<Hotel | null>(null);
   const [capacityHotelId, setCapacityHotelId] = useState<string | null>(null);
   const [showModal, setShowModal] = useState(false);
+  const optionPreviewUrls = useRef(new Set<string>());
+  useEffect(() => {
+    if (!showModal) return;
+    const urls = optionPreviewUrls.current;
+    return () => {
+      urls.forEach(url => URL.revokeObjectURL(url));
+      urls.clear();
+    };
+  }, [showModal]);
   const [editing, setEditing] = useState<Hotel | null>(null);
   const [form, setForm] = useState<Omit<Hotel, "id">>(cloneHotel(emptyHotel));
   const [amenityInput, setAmenityInput] = useState<Amenity>(emptyAmenityInput);
@@ -676,6 +720,7 @@ export default function AdminHotels() {
     if (pricingIssue) { setModalError(pricingIssue); return; }
     setModalError(null);
     const newRoom = {
+      photos: roomInput.photos,
       ...pickHotelChildPricing(roomInput),
       id: roomInput.id,
       capacity: roomInput.capacity,
@@ -725,6 +770,7 @@ export default function AdminHotels() {
     if (!isValidPriceInput(roomAddOnInput.price) || !isValidPriceInput(roomAddOnInput.priceEgp)) { setModalError("أدخل سعر الدولار وسعر الجنيه بقيم صحيحة غير سالبة."); return; }
     if (!roomAddOnInput.nameAr.trim()) return;
     const newAddOn = {
+      photos: roomAddOnInput.photos,
       id: roomAddOnInput.id,
       nameAr: roomAddOnInput.nameAr.trim(),
       nameEn: roomAddOnInput.nameEn.trim(),
@@ -837,6 +883,11 @@ export default function AdminHotels() {
   const handleSave = async () => {
     if (isSaving || modalNeedsReload) return;
     setModalError(null);
+    if (changedPhotoOrder(roomInput, editingRoomIndex === null ? undefined : form.rooms[editingRoomIndex]) ||
+        changedPhotoOrder(roomAddOnInput, editingRoomAddOnIndex === null ? undefined : form.roomAddOns[editingRoomAddOnIndex])) {
+      setModalError("احفظ تعديل الغرفة أو الترقية أولًا لإرفاق صورها بالفندق.");
+      return;
+    }
     const entries = [{ price: form.price, priceEgp: form.priceEgp }, ...form.rooms, ...form.roomAddOns];
     if (entries.some(entry => !isValidPriceInput(entry.price) || !isValidPriceInput(entry.priceEgp))) {
       setModalError("أدخل سعر الدولار وسعر الجنيه للفندق وجميع الغرف والإضافات. يمكن إدخال صفر للإضافات المجانية.");
@@ -875,6 +926,7 @@ export default function AdminHotels() {
         labelEn: amenity.labelEn.trim(),
       })),
       rooms: form.rooms.map((room) => ({
+        photos: room.photos,
         ...pickHotelChildPricing(room),
         id: room.id,
         capacity: room.capacity,
@@ -888,6 +940,7 @@ export default function AdminHotels() {
         descriptionEn: room.descriptionEn.trim(),
       })),
       roomAddOns: form.roomAddOns.map((addOn) => ({
+        photos: addOn.photos,
         id: addOn.id,
         nameAr: addOn.nameAr.trim(),
         nameEn: addOn.nameEn.trim(),
@@ -914,12 +967,26 @@ export default function AdminHotels() {
       return;
     }
 
+    mutationInput.rooms.forEach((room, index) => {
+      room.photoOrder = changedPhotoOrder(payload.rooms[index], editing?.rooms.find(saved => saved.id && saved.id === room.id));
+    });
+    mutationInput.addons.forEach((addon, index) => {
+      addon.photoOrder = changedPhotoOrder(payload.roomAddOns[index], editing?.roomAddOns.find(saved => saved.id && saved.id === addon.id));
+    });
+    const optionImages = [...mutationInput.rooms, ...mutationInput.addons].some(option => option.photoOrder !== undefined) ||
+      [...(editing?.rooms ?? []), ...(editing?.roomAddOns ?? [])].some(option => option.photos?.length);
+    const updateById = calendarEnabled || optionImages;
+    if (optionImages && editing && [...editing.rooms, ...editing.roomAddOns].some(option => !option.id)) {
+      setModalError("يلزم وجود معرّف لكل غرفة وترقية لحفظ صورها. أعد تحميل الفندق قبل المحاولة.");
+      return;
+    }
+
     const roomPricingWrites = mutationInput.rooms.filter(room => {
       if (!hotelChildPricingKeys.some(key => room[key] !== undefined)) return false;
-      const previous = calendarEnabled && room.id ? editing?.rooms.find(saved => saved.id === room.id) : undefined;
+      const previous = updateById && room.id ? editing?.rooms.find(saved => saved.id === room.id) : undefined;
       return !previous || hotelChildPricingKeys.some(key => room[key] !== previous[key]);
     });
-    if (calendarEnabled && editing) {
+    if (updateById && editing) {
       const pending = new Set(roomPricingWrites);
       mutationInput.rooms = mutationInput.rooms.map(room => {
         if (pending.has(room)) return room;
@@ -928,6 +995,7 @@ export default function AdminHotels() {
     }
 
     setIsSaving(true);
+    let photoWriteAccepted = false;
 
     try {
       const currentImageUrls = [...payload.mainImages, ...payload.gallery];
@@ -941,11 +1009,12 @@ export default function AdminHotels() {
       };
 
       const savedHotel = editing
-        ? await updateHotel(editing.id, mutationInput, media, calendarEnabled ? {
+        ? await updateHotel(editing.id, mutationInput, media, updateById ? {
             deleteRoomIds: editing.rooms.flatMap(room => room.id && !payload.rooms.some(next => next.id === room.id) ? [room.id] : []),
             previousAddons: editing.roomAddOns.map(mapAddonToMutationInput),
           } : undefined)
         : await createHotel(mutationInput, media);
+      photoWriteAccepted = [...mutationInput.rooms, ...mutationInput.addons].some(option => option.photoOrder !== undefined);
 
       const nextHotel = mapHotelRecordToHotel(
         editing ? await getHotelById(editing.id) : savedHotel,
@@ -956,6 +1025,13 @@ export default function AdminHotels() {
           ? current.map((hotel) => (hotel.id === editing.id ? nextHotel : hotel))
           : [nextHotel, ...current],
       );
+
+      if (!optionPhotosRetained(mutationInput.rooms, nextHotel.rooms, editing?.rooms) ||
+          !optionPhotosRetained(mutationInput.addons, nextHotel.roomAddOns, editing?.roomAddOns)) {
+        setModalNeedsReload(true);
+        setModalError("استقبل الخادم الطلب لكن لم يؤكد حفظ الصور. أعد فتح الفندق للتحقق من الصور المحفوظة قبل المحاولة مجددًا.");
+        return;
+      }
 
       const pricesRetained = nextHotel.priceEgp === payload.priceEgp
         && (!payload.discount || nextHotel.originalPriceEgp === payload.originalPriceEgp)
@@ -973,14 +1049,14 @@ export default function AdminHotels() {
         return;
       }
       const childPricingRetained = roomPricingWrites.every(room => nextHotel.rooms.some(saved =>
-        (room.id && calendarEnabled ? saved.id === room.id : saved.nameAr === room.nameAr) &&
+        (room.id && updateById ? saved.id === room.id : saved.nameAr === room.nameAr) &&
         hotelChildPricingKeys.every(key => {
           const expected = room[key];
           if (expected === undefined) return true;
           return (saved[key] ?? null) === (typeof expected === "string" ? normalizeHotelChildRate(expected) : expected);
         })));
       if (!childPricingRetained) {
-        const rooms = restoreHotelChildPricingDraft(nextHotel.rooms, roomPricingWrites, calendarEnabled);
+        const rooms = restoreHotelChildPricingDraft(nextHotel.rooms, roomPricingWrites, updateById);
         if (!rooms) {
           setModalNeedsReload(true);
           setModalError("تم حفظ الفندق ولم يتأكد حفظ الرسوم. أعد فتح الفندق لمراجعة معرّفات الغرف قبل إعادة المحاولة.");
@@ -1000,6 +1076,7 @@ export default function AdminHotels() {
       resetFormState();
       setEditing(null);
     } catch (error) {
+      if (photoWriteAccepted) setModalNeedsReload(true);
       const fallbackMessage = editing
         ? "Unable to save hotel changes right now."
         : "Unable to add the hotel right now.";
@@ -1506,6 +1583,8 @@ export default function AdminHotels() {
                     </div>
                     <DualPriceInputs label="سعر الغرفة / ليلة" usd={roomInput.price} egp={roomInput.priceEgp} onChange={(price, priceEgp) => setRoomInput({ ...roomInput, price, priceEgp })} />
                     <HotelRoomChildPricingFields pricing={roomInput} onChange={change => setRoomInput(current => ({ ...current, ...change }))} />
+                    <HotelOptionPhotoFields key={`room-photos-${editingRoomIndex ?? "new"}`} label="صور الغرفة" photos={roomInput.photos ?? []} disabled={isSaving}
+                      onChange={photos => setRoomInput(current => ({ ...current, photos }))} onPreview={url => optionPreviewUrls.current.add(url)} />
                   </div>
                   <div className="flex gap-2">
                     <button type="button" onClick={addRoom} className="flex-1 md:flex-none px-4 py-2.5 bg-[#111] text-white rounded-xl text-sm font-medium hover:bg-[#333] transition-colors">
@@ -1558,6 +1637,8 @@ export default function AdminHotels() {
                   </div>
                   <div className="grid grid-cols-1 gap-2">
                     <DualPriceInputs label="سعر إضافة الغرفة / ليلة" usd={roomAddOnInput.price} egp={roomAddOnInput.priceEgp} onChange={(price, priceEgp) => setRoomAddOnInput({ ...roomAddOnInput, price, priceEgp })} />
+                    <HotelOptionPhotoFields key={`upgrade-photos-${editingRoomAddOnIndex ?? "new"}`} label="صور الترقية" photos={roomAddOnInput.photos ?? []} disabled={isSaving}
+                      onChange={photos => setRoomAddOnInput(current => ({ ...current, photos }))} onPreview={url => optionPreviewUrls.current.add(url)} />
                   </div>
                   <div className="flex gap-2">
                     <button type="button" onClick={addRoomAddOn} className="flex-1 md:flex-none px-4 py-2.5 bg-[#111] text-white rounded-xl text-sm font-medium hover:bg-[#333] transition-colors">

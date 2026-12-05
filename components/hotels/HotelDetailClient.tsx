@@ -30,10 +30,12 @@ import { formatHotelRoomCapacity } from "@/lib/hotel-room-capacity";
 import { Suspense } from "react";
 import HotelStayBooking from "./HotelStayBooking";
 import HotelOptionDescription from "./HotelOptionDescription";
+import HotelOptionPhotos from "./HotelOptionPhotos";
 import HotelPhotoViewer from "./HotelPhotoViewer";
 import { getAvailabilityDemoHotel, hotelAvailabilityEnabled } from "@/lib/hotel-availability-service";
 
 interface LocalizedHotelRoom {
+    photos: HotelRecord["rooms"][number]["photos"];
     id: string;
     name: string;
     nameAr: string;
@@ -45,6 +47,7 @@ interface LocalizedHotelRoom {
 }
 
 interface LocalizedHotelAddon {
+    photos: HotelRecord["addons"][number]["photos"];
     id: string;
     name: string;
     nameAr: string;
@@ -173,6 +176,7 @@ function buildLocalizedHotelView(hotel: HotelRecord, language: "ar" | "en", reso
         rooms: hotel.rooms
             .map((room) => ({
             id: room.id,
+            photos: room.photos,
             name: isAr ? room.nameAr : room.nameEn,
             nameAr: room.nameAr,
             nameEn: room.nameEn,
@@ -187,6 +191,7 @@ function buildLocalizedHotelView(hotel: HotelRecord, language: "ar" | "en", reso
         addons: hotel.addons
             .map((addon) => ({
                 id: addon.id,
+                photos: addon.photos,
                 name: isAr ? addon.nameAr : addon.nameEn,
                 nameAr: addon.nameAr,
                 nameEn: addon.nameEn,
@@ -1006,6 +1011,7 @@ export default function HotelDetailClient() {
                                                             <div className="min-w-0">
                                                                 <p className="text-sm font-bold leading-tight text-[#0f172a]">{hotelRoom.name}</p>
                                                                 {hotelRoom.description && <HotelOptionDescription description={hotelRoom.description} ar={isAr} />}
+                                                                <HotelOptionPhotos photos={hotelRoom.photos} name={hotelRoom.name} description={hotelRoom.description} ar={isAr} />
                                                                 {hotelRoom.capacityLabel && <p className="mt-1 text-xs leading-relaxed text-slate-700">{hotelRoom.capacityLabel}</p>}
                                                             </div>
                                                         </div>
@@ -1118,6 +1124,7 @@ export default function HotelDetailClient() {
                                                             <div className="min-w-0">
                                                                 <span className="block text-sm font-bold text-[#0f172a]">{addon.name}</span>
                                                                 {addon.description && <HotelOptionDescription description={addon.description} ar={isAr} />}
+                                                                <HotelOptionPhotos photos={addon.photos} name={addon.name} description={addon.description} ar={isAr} />
                                                             </div>
                                                         </div>
                                                         <span className={`mt-0.5 shrink-0 font-semibold ${isSelected ? "text-[#F59E0B]" : "text-[#0f172a]"}`}>

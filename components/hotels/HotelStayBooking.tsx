@@ -16,6 +16,7 @@ import { useVisitorPricing } from "@/lib/visitor-pricing-context";
 import StayFields, { stayIssueMessage } from "./StayFields";
 import HotelDatePicker from "./HotelDatePicker";
 import HotelOptionDescription from "./HotelOptionDescription";
+import HotelOptionPhotos from "./HotelOptionPhotos";
 
 const button = "inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-sky-700 px-5 py-2 font-semibold text-white hover:bg-sky-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-600";
 const roomCapacityMessage = (ar: boolean) => ar
@@ -207,6 +208,7 @@ function RoomSelection({ hotel, criteria, category, initial, reload }: BookingPr
               <div className="min-w-0">
                 <span className="block text-sm font-bold leading-tight text-[#0f172a]">{name}</span>
                 {description && <HotelOptionDescription description={description} ar={ar} />}
+                <HotelOptionPhotos photos={record.photos} name={name} description={description} ar={ar} />
                 {capacityLabel && <p className="mt-1 text-xs leading-relaxed text-slate-700">{capacityLabel}</p>}
               </div>
             </div>
@@ -251,6 +253,7 @@ function RoomSelection({ hotel, criteria, category, initial, reload }: BookingPr
               <div className="min-w-0">
                 <span className="block text-sm font-bold text-[#0f172a]">{name}</span>
                 {description && <HotelOptionDescription description={description} ar={ar} />}
+                <HotelOptionPhotos photos={addon.photos} name={name} description={description} ar={ar} />
               </div>
             </div>
             <span className={`shrink-0 font-semibold ${selected ? "text-[#F59E0B]" : "text-[#0f172a]"}`}>{Number.isFinite(price) && price > 0 ? "+" : ""}{formatPrice(price, lang)}</span>

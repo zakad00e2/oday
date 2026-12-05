@@ -1,5 +1,7 @@
 # Backend handoff for hotel room occupancy and nightly child fees
 
+Room type and upgrade photo uploads use the same hotel multipart writes. See the [room and upgrade photo contract](./HOTEL_IMAGE_BACKEND_SPEC.md#room-and-upgrade-photos).
+
 Frontend handoff, 2026-12-05. The admin can configure a free child allowance and nightly prices per room type. Dated booking starts with a recommendation. Guests can choose other room types or quantities and continue when the exact selection can accommodate their party for every night. Checkout rechecks the same selection and asks for confirmation if the price or fee breakdown changes.
 
 This extends the [room occupancy contract](HOTEL_OCCUPANCY_BACKEND_HANDOFF.md) and the [dated availability contract](HOTEL_AVAILABILITY_BACKEND_HANDOFF.md). The backend owns allocation, room availability and all quoted prices. Implement and verify the following service changes on staging.
