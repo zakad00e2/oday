@@ -185,6 +185,7 @@ function RoomSelection({ hotel, criteria, category, initial, reload }: BookingPr
           capacity: room.capacity,
           adultCapacity: room.adult_capacity === undefined ? record.adultCapacity : room.adult_capacity ?? undefined,
           childCapacity: room.child_capacity === undefined ? record.childCapacity : room.child_capacity ?? undefined,
+          freeChildCount: room.free_child_count === undefined ? record.freeChildCount : room.free_child_count,
           childrenUnder3Capacity: room.children_under_3_capacity === undefined ? record.childrenUnder3Capacity : room.children_under_3_capacity ?? undefined,
           childrenUnder6Capacity: room.children_under_6_capacity === undefined ? record.childrenUnder6Capacity : room.children_under_6_capacity ?? undefined,
           children6To12Capacity: room.children_6_to_12_capacity === undefined ? record.children6To12Capacity : room.children_6_to_12_capacity ?? undefined,
@@ -208,8 +209,8 @@ function RoomSelection({ hotel, criteria, category, initial, reload }: BookingPr
               <div className="min-w-0">
                 <span className="block text-sm font-bold leading-tight text-[#0f172a]">{name}</span>
                 {description && <HotelOptionDescription description={description} ar={ar} />}
-                <HotelOptionPhotos photos={record.photos} name={name} description={description} ar={ar} />
                 {capacityLabel && <p className="mt-1 text-xs leading-relaxed text-slate-700">{capacityLabel}</p>}
+                <HotelOptionPhotos photos={record.photos} name={name} ar={ar} />
               </div>
             </div>
             <div className="shrink-0 text-end">
@@ -253,7 +254,7 @@ function RoomSelection({ hotel, criteria, category, initial, reload }: BookingPr
               <div className="min-w-0">
                 <span className="block text-sm font-bold text-[#0f172a]">{name}</span>
                 {description && <HotelOptionDescription description={description} ar={ar} />}
-                <HotelOptionPhotos photos={addon.photos} name={name} description={description} ar={ar} />
+                <HotelOptionPhotos photos={addon.photos} name={name} ar={ar} />
               </div>
             </div>
             <span className={`shrink-0 font-semibold ${selected ? "text-[#F59E0B]" : "text-[#0f172a]"}`}>{Number.isFinite(price) && price > 0 ? "+" : ""}{formatPrice(price, lang)}</span>

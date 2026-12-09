@@ -12,7 +12,7 @@ export default function HotelPhotoViewer({
     hotelName,
     isAr,
     labels,
-    optionDetails,
+    isOptionGallery = false,
     onSelect,
     onClose,
 }: {
@@ -21,13 +21,12 @@ export default function HotelPhotoViewer({
     hotelName: string;
     isAr: boolean;
     labels: { hotelGallery: string; image: string; previousPhoto: string; nextPhoto: string; closePhotos: string };
-    optionDetails?: string;
+    isOptionGallery?: boolean;
     onSelect: (photo: string) => void;
     onClose: () => void;
 }) {
     const dialogRef = useRef<HTMLDialogElement>(null);
     const activeThumb = useRef<HTMLButtonElement>(null);
-    const isOptionGallery = optionDetails !== undefined;
     const canNavigate = photos.length > 1;
     const PreviousIcon = isAr ? ChevronRight : ChevronLeft;
     const NextIcon = isAr ? ChevronLeft : ChevronRight;
@@ -123,25 +122,20 @@ export default function HotelPhotoViewer({
                     <h2 className="text-lg font-bold sm:text-xl">{hotelName}</h2>
                     {closeControl}
                 </header>
-                <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_auto]">
-                    <div className="min-w-0">
-                        <div className="relative overflow-hidden rounded-xl bg-slate-100">{photoStage}</div>
-                        {canNavigate && <div className="mt-2 flex gap-2 overflow-x-auto p-1" role="group" aria-label={labels.hotelGallery}>
-                            {photos.map((photo, photoIndex) => <button
-                                key={`${photoIndex}-${photo}`}
-                                ref={photoIndex === index ? activeThumb : undefined}
-                                type="button"
-                                aria-label={`${labels.image} ${photoIndex + 1}`}
-                                aria-pressed={photoIndex === index}
-                                onClick={() => onSelect(photo)}
-                                className={`relative h-14 w-20 shrink-0 cursor-pointer overflow-hidden rounded-lg ring-offset-1 focus-visible:outline-2 focus-visible:outline-sky-700 ${photoIndex === index ? "ring-2 ring-sky-600" : "ring-1 ring-slate-200"}`}
-                            >
-                                <FlexibleImage src={photo} alt="" fill sizes="80px" className="object-cover" />
-                            </button>)}
-                        </div>}
-                    </div>
-                    {optionDetails && <p className="whitespace-pre-line break-words text-sm leading-relaxed text-slate-700 md:w-56">{optionDetails}</p>}
-                </div>
+                <div className="relative overflow-hidden rounded-xl bg-slate-100">{photoStage}</div>
+                {canNavigate && <div className="mt-2 flex gap-2 overflow-x-auto p-1" role="group" aria-label={labels.hotelGallery}>
+                    {photos.map((photo, photoIndex) => <button
+                        key={`${photoIndex}-${photo}`}
+                        ref={photoIndex === index ? activeThumb : undefined}
+                        type="button"
+                        aria-label={`${labels.image} ${photoIndex + 1}`}
+                        aria-pressed={photoIndex === index}
+                        onClick={() => onSelect(photo)}
+                        className={`relative h-14 w-20 shrink-0 cursor-pointer overflow-hidden rounded-lg ring-offset-1 focus-visible:outline-2 focus-visible:outline-sky-700 ${photoIndex === index ? "ring-2 ring-sky-600" : "ring-1 ring-slate-200"}`}
+                    >
+                        <FlexibleImage src={photo} alt="" fill sizes="80px" className="object-cover" />
+                    </button>)}
+                </div>}
             </section> : <>{closeControl}{photoStage}</>}
         </dialog>
     );

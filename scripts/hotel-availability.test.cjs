@@ -50,12 +50,12 @@ test("room capacity distinguishes each room's adults, children, and configured a
   ] });
 
   assert.deepEqual(rooms.map(room => formatHotelRoomCapacity(room, true)), [
-    "السعة: 3 بالغين · طفل واحد أقل من 3 سنوات",
-    "السعة: بالغان · طفل واحد من 3 إلى 5 سنوات",
+    "السعة: 3 بالغين · طفل واحد أقل من 3 سنوات · 0 أطفال مجانًا لكل غرفة",
+    "السعة: بالغان · طفل واحد من 3 إلى 5 سنوات · 1 طفل مجاني لكل غرفة",
     "السعة: بالغ واحد",
   ]);
-  assert.equal(formatHotelRoomCapacity(rooms[0], false), "Capacity: 3 adults · 1 child under 3 years");
-  assert.equal(formatHotelRoomCapacity(rooms[1], false), "Capacity: 2 adults · 1 child aged 3 to 5");
+  assert.equal(formatHotelRoomCapacity(rooms[0], false), "Capacity: 3 adults · 1 child under 3 years · 0 children free per room");
+  assert.equal(formatHotelRoomCapacity(rooms[1], false), "Capacity: 2 adults · 1 child aged 3 to 5 · 1 child free per room");
 });
 
 test("room capacity retains the overall limit and never guesses missing occupancy details", () => {
@@ -64,7 +64,10 @@ test("room capacity retains the overall limit and never guesses missing occupanc
   assert.equal(formatHotelRoomCapacity({ capacity: 4, adultCapacity: 3 }, false), "Capacity: 4 guests · 3 adults");
   assert.equal(formatHotelRoomCapacity({ capacity: 4, adultCapacity: 3, childCapacity: 2,
     childrenUnder3Capacity: 1, childrenUnder6Capacity: 2, children6To12Capacity: 1 }, false),
-    "Capacity: 4 guests · 3 adults · 2 children (under 3 years: 1, aged 3 to 5: 2, aged 6 to 12: 1)");
+    "Capacity: 4 guests total · 3 adults · 2 children (by age: 0–2: 1, 3–5: 2, 6–12: 1)");
+  assert.equal(formatHotelRoomCapacity({ capacity: 4, adultCapacity: 2, childCapacity: 2,
+    childrenUnder3Capacity: 1, childrenUnder6Capacity: 1, children6To12Capacity: 1, freeChildCount: 1 }, true),
+    "السعة: بالغان · طفلان (طفل لكل فئة: \u20660–2\u2069، \u20663–5\u2069، \u20666–12\u2069 سنة) · 1 طفل مجاني لكل غرفة");
 });
 
 test("stay duration excludes checkout across months and uses natural labels", () => {

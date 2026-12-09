@@ -17,9 +17,7 @@ export default function TripsHero() {
                     alt={t("رحلات سياحية فاخرة", "Luxury trips")}
                     fill
                     priority
-                    sizes="100vw"
-                    quality={100}
-                    unoptimized
+                    sizes="(max-width: 640px) 150vh, (max-width: 1600px) 100vw, 1600px"
                     className="object-cover"
                 />
 

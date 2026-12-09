@@ -732,7 +732,7 @@ export default function AboutPageClient() {
                     <ScrollReveal delay={150} className="order-1 lg:order-2 lg:mr-8">
                         <div className="relative scale-105 lg:scale-110 mt-4 lg:mt-0">
                             <Image
-                                src="/image.png"
+                                src="/optimized/about-team-ar.webp"
                                 alt="فريق عدي توريزم في شرم الشيخ، مصر"
                                 width={1200}
                                 height={900}

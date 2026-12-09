@@ -27,7 +27,7 @@ export default function HotelOptionDescription({ description, ar }: { descriptio
   }, [description]);
 
   return (
-    <div className="mt-0.5 text-xs leading-4 text-[#64748b]">
+    <div className="mt-0.5 text-xs leading-[1.5] text-[#64748b]">
       <div
         id={id}
         data-expanded={expanded && fullHeight !== null}

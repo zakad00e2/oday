@@ -15,12 +15,11 @@ export default function HotelsHero() {
                 (hotelAvailabilityEnabled ? "min-h-[300px] md:min-h-[380px] lg:min-h-[440px]" : "h-[75vh] sm:h-[70vh] md:h-[85vh]")}>
 
                 <Image
-                    src="/images/hotels-hero-sea-room.png"
+                    src="/optimized/hotels-hero.webp"
                     alt={d.heroImageAlt}
                     fill
                     priority
-                    sizes="100vw"
-                    unoptimized
+                    sizes="(max-width: 640px) 150vh, (max-width: 1600px) 100vw, 1600px"
                     className="object-cover"
                 />
 

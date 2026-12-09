@@ -23,13 +23,11 @@ export default function Hero({
     >
       <div className="absolute inset-0">
         <Image
-          src="/images/home-hero.png"
+          src="/optimized/home-hero.webp"
           alt={hero.heroImageAlt}
           fill
           priority
-          quality={100}
-          unoptimized
-          sizes="100vw"
+          sizes="(max-width: 640px) 180vh, 100vw"
           className="object-cover object-right sm:object-center"
         />
         <div className="absolute inset-0 bg-gradient-to-b from-black/50 via-black/45 to-black/65" />

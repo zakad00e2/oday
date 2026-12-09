@@ -11,12 +11,11 @@ export default function CTAHeroBanner({
     <ScrollReveal as="section" className="px-4 md:px-8 py-10 md:py-16 bg-white">
       <div className="relative w-full rounded-[28px] md:rounded-[32px] overflow-hidden flex items-center justify-center py-16 md:py-44">
         <Image
-          src="/images/start-journey-desert.png"
+          src="/optimized/start-journey.webp"
           alt={cta.title}
           fill
           sizes="100vw"
-          quality={100}
-          unoptimized
+          loading="lazy"
           className="object-cover"
         />
         <div className="absolute inset-0 bg-black/40" />

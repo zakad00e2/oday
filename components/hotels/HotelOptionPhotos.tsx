@@ -5,10 +5,9 @@ import { ImageIcon } from "lucide-react";
 import HotelPhotoViewer from "./HotelPhotoViewer";
 import type { HotelOptionPhoto } from "@/lib/hotel-service";
 
-export default function HotelOptionPhotos({ photos, name, description, ar }: {
+export default function HotelOptionPhotos({ photos, name, ar }: {
   photos?: HotelOptionPhoto[];
   name: string;
-  description: string;
   ar: boolean;
 }) {
   const [index, setIndex] = useState<number | null>(null);
@@ -30,6 +29,6 @@ export default function HotelOptionPhotos({ photos, name, description, ar }: {
       <ImageIcon size={15} aria-hidden="true" />{viewPhotos}
     </button>
     {index !== null && <HotelPhotoViewer photos={urls} index={Math.min(index, urls.length - 1)} hotelName={name}
-      isAr={ar} labels={labels} optionDetails={description} onSelect={photo => setIndex(urls.indexOf(photo))} onClose={() => setIndex(null)} />}
+      isAr={ar} labels={labels} isOptionGallery onSelect={photo => setIndex(urls.indexOf(photo))} onClose={() => setIndex(null)} />}
   </>;
 }
