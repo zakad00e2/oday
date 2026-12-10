@@ -1582,7 +1582,11 @@ export default function AdminHotels() {
                       </label>)}
                     </div>
                     <DualPriceInputs label="سعر الغرفة / ليلة" usd={roomInput.price} egp={roomInput.priceEgp} onChange={(price, priceEgp) => setRoomInput({ ...roomInput, price, priceEgp })} />
-                    <HotelRoomChildPricingFields pricing={roomInput} onChange={change => setRoomInput(current => ({ ...current, ...change }))} />
+                    <HotelRoomChildPricingFields
+                      pricing={roomInput}
+                      childLimit={Math.min(roomInput.capacity ?? Infinity, roomInput.childCapacity ?? Infinity)}
+                      onChange={change => setRoomInput(current => ({ ...current, ...change }))}
+                    />
                     <HotelOptionPhotoFields key={`room-photos-${editingRoomIndex ?? "new"}`} label="صور الغرفة" photos={roomInput.photos ?? []} disabled={isSaving}
                       onChange={photos => setRoomInput(current => ({ ...current, photos }))} onPreview={url => optionPreviewUrls.current.add(url)} />
                   </div>

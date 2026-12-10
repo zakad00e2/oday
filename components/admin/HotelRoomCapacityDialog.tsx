@@ -156,7 +156,7 @@ export default function HotelRoomCapacityDialog({ hotelId, hotelName, rooms, onC
               ))}
             </div>
           </fieldset>
-          <HotelRoomChildPricingFields pricing={pricing} onChange={change => {
+          <HotelRoomChildPricingFields pricing={pricing} childLimit={childLimit} onChange={change => {
             setPricingDraft(current => {
               const next = { ...current, ...change };
               for (const key of hotelChildPricingKeys) {
