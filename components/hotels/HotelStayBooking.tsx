@@ -259,7 +259,7 @@ function RoomSelection({ hotel, criteria, category, initial, reload }: BookingPr
             </div>
             <div className="ms-auto min-w-0 flex-[1_1_4.5rem] text-end sm:flex-none">
               <p className={`font-semibold ${selected ? "text-[#0EA5E9]" : "text-[#0f172a]"}`}>{formatPrice(stayMoney(room.unit_stay_total), lang)}</p>
-              <p className="text-xs text-slate-600">{ar ? "السعر الأساسي للغرفة" : "Base price per room"}</p>
+              <p className="whitespace-nowrap text-[10px] text-slate-600 sm:text-xs">{ar ? "السعر الأساسي للغرفة" : "Base price per room"}</p>
             </div>
           </div>
         </div>;
