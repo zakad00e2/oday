@@ -1,4 +1,5 @@
 import type { PricingCurrency, VisitorCategory } from "./visitor-pricing";
+import type { HotelChildAgeSlots } from "./hotel-child-occupancy";
 
 export const STAY_GUEST_LIMIT = 20;
 export const STAY_CHILD_MAX_AGE = 12;
@@ -16,6 +17,7 @@ export type StayRoomOccupancy = {
   capacity: number;
   adult_capacity?: number | null;
   child_capacity?: number | null;
+  child_age_slots?: HotelChildAgeSlots;
   children_under_3_capacity?: number | null;
   children_under_6_capacity?: number | null;
   children_6_to_12_capacity?: number | null;

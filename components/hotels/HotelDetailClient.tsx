@@ -27,6 +27,7 @@ import { useVisitorPricing } from "@/lib/visitor-pricing-context";
 import { useI18n } from "@/lib/i18n/dictionary-context";
 import { getHotelBySlug, getHotelMealPlanLabel, type HotelRecord } from "@/lib/hotel-service";
 import { formatHotelRoomCapacity } from "@/lib/hotel-room-capacity";
+import HotelRoomCapacityText from "./HotelRoomCapacityText";
 import { Suspense } from "react";
 import HotelStayBooking from "./HotelStayBooking";
 import HotelOptionDescription from "./HotelOptionDescription";
@@ -43,7 +44,7 @@ interface LocalizedHotelRoom {
     prices: PricePair;
     price: number;
     description: string;
-    capacityLabel: string | null;
+    capacityDetails: ReturnType<typeof formatHotelRoomCapacity>;
 }
 
 interface LocalizedHotelAddon {
@@ -185,7 +186,7 @@ function buildLocalizedHotelView(hotel: HotelRecord, language: "ar" | "en", reso
             description:
                 (isAr ? room.descriptionAr : room.descriptionEn) ||
                 (isAr ? room.descriptionEn : room.descriptionAr),
-            capacityLabel: formatHotelRoomCapacity(room, isAr),
+            capacityDetails: formatHotelRoomCapacity(room, isAr),
             }))
             .sort((left, right) => (Number.isFinite(left.price) ? left.price : Infinity) - (Number.isFinite(right.price) ? right.price : Infinity) || left.name.localeCompare(right.name)),
         addons: hotel.addons
@@ -1011,7 +1012,7 @@ export default function HotelDetailClient() {
                                                             <div className="min-w-0">
                                                                 <p className="text-sm font-bold leading-tight text-[#0f172a]">{hotelRoom.name}</p>
                                                                 {hotelRoom.description && <HotelOptionDescription description={hotelRoom.description} ar={isAr} />}
-                                                                {hotelRoom.capacityLabel && <p className="mt-1 text-xs leading-relaxed text-slate-700">{hotelRoom.capacityLabel}</p>}
+                                                                <HotelRoomCapacityText details={hotelRoom.capacityDetails} />
                                                                 <HotelOptionPhotos photos={hotelRoom.photos} name={hotelRoom.name} ar={isAr} />
                                                             </div>
                                                         </div>

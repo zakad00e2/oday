@@ -27,24 +27,33 @@ export default function HotelOptionDescription({ description, ar }: { descriptio
   }, [description]);
 
   return (
-    <div className="mt-0.5 text-xs leading-[1.5] text-[#64748b]">
+    <div className="relative mt-0.5 text-xs leading-[1.5] text-[#64748b]">
       <div
         id={id}
         data-expanded={expanded && fullHeight !== null}
         style={fullHeight === null ? undefined : { "--description-height": `${fullHeight}px` } as CSSProperties}
         className="max-h-[2lh] overflow-hidden transition-[max-height] duration-[240ms] ease-in-out data-[expanded=true]:max-h-(--description-height) motion-reduce:transition-none md:max-h-none md:overflow-visible md:transition-none md:data-[expanded=true]:max-h-none"
       >
-        <p ref={text} className="wrap-break-word">{description}</p>
+        <p ref={text} className="wrap-break-word">
+          {description}
+          {fullHeight !== null && expanded && (
+            <>{" "}<button type="button" aria-expanded="true" aria-controls={id}
+              onClick={() => setExpanded(false)}
+              className="relative z-20 inline rounded-sm font-semibold text-sky-800 underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700 md:hidden">
+              {ar ? "عرض أقل" : "Show less"}
+            </button></>
+          )}
+        </p>
       </div>
-      {fullHeight !== null && (
+      {fullHeight !== null && !expanded && (
         <button
           type="button"
           aria-expanded={expanded}
           aria-controls={id}
           onClick={() => setExpanded(value => !value)}
-          className="relative z-20 mt-0.5 min-h-8 rounded-sm font-semibold text-sky-800 underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700 md:hidden"
+          className="absolute bottom-0 end-0 z-20 rounded-sm bg-[#f8fafc] px-1 font-semibold text-sky-800 underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700 md:hidden"
         >
-          {expanded ? (ar ? "عرض أقل" : "Show less") : (ar ? "عرض المزيد" : "Show more")}
+          {ar ? "عرض المزيد" : "Show more"}
         </button>
       )}
     </div>

@@ -7,10 +7,13 @@ import FileUpload, { type FileUploadItem } from "@/components/admin/FileUpload";
 import DualPriceInputs from "@/components/admin/DualPriceInputs";
 import HotelRoomCalendar from "@/components/admin/HotelRoomCalendar";
 import HotelRoomCapacityDialog from "@/components/admin/HotelRoomCapacityDialog";
-import HotelRoomChildPricingFields from "@/components/admin/HotelRoomChildPricingFields";
+import HotelRoomChildSettings from "@/components/admin/HotelRoomChildSettings";
+import HotelCapacityInput from "@/components/admin/HotelCapacityInput";
 import HotelOptionPhotoFields from "@/components/admin/HotelOptionPhotoFields";
-import { hotelChildPricingKeys, normalizeHotelChildRate, pickHotelChildPricing, restoreHotelChildPricingDraft,
-  validateHotelChildPricing, type HotelChildPricing } from "@/lib/hotel-child-pricing";
+import { fitHotelChildFeePolicy, hotelChildPricingFieldMatches, hotelChildPricingKeys, legacyHotelChildPricingKeys, matchSavedHotelRooms,
+  pickHotelChildPricing, restoreHotelRoomChildSettingsDraft, validateHotelChildPricing, type HotelChildPricing } from "@/lib/hotel-child-pricing";
+import { fitLegacyHotelChildLimits, sameHotelChildAgeSlots,
+  unrestrictedHotelChildOccupancy, type HotelChildAgeSlots } from "@/lib/hotel-child-occupancy";
 import { hotelAvailabilityDemo, hotelCalendarEnabled as calendarEnabled } from "@/lib/hotel-availability-service";
 import { demoHotel } from "@/lib/hotel-availability-demo";
 import { isValidPriceInput, hasRetainedEgpPrices } from "@/lib/visitor-pricing";
@@ -18,6 +21,7 @@ import { formatPrice } from "@/lib/currency";
 import {
   HOTEL_DESTINATION_OPTIONS,
   HOTEL_MEAL_PLAN_OPTIONS,
+  MAX_HOTEL_ROOM_CAPACITY,
   HotelServiceError,
   createHotelRecord,
   createHotel,
@@ -43,9 +47,10 @@ interface Room extends HotelChildPricing {
   capacity?: number;
   adultCapacity?: number;
   childCapacity?: number;
-  childrenUnder3Capacity?: number;
-  childrenUnder6Capacity?: number;
-  children6To12Capacity?: number;
+  childAgeSlots?: HotelChildAgeSlots;
+  childrenUnder3Capacity?: number | null;
+  childrenUnder6Capacity?: number | null;
+  children6To12Capacity?: number | null;
   nameAr: string;
   nameEn: string;
   price: number;
@@ -53,6 +58,8 @@ interface Room extends HotelChildPricing {
   descriptionAr: string;
   descriptionEn: string;
 }
+
+const roomCapacityKeys = ["adultCapacity", "childCapacity", "childrenUnder3Capacity", "childrenUnder6Capacity", "children6To12Capacity"] as const;
 
 interface RoomAddOn {
   photos?: HotelOptionPhotoDraft[];
@@ -374,6 +381,7 @@ function mapHotelRoomRecordToRoom(room: HotelRoomRecord): Room {
     capacity: room.capacity,
     adultCapacity: room.adultCapacity,
     childCapacity: room.childCapacity,
+    childAgeSlots: room.childAgeSlots,
     childrenUnder3Capacity: room.childrenUnder3Capacity,
     childrenUnder6Capacity: room.childrenUnder6Capacity,
     children6To12Capacity: room.children6To12Capacity,
@@ -559,6 +567,7 @@ function mapHotelToMutationInput(hotel: Omit<Hotel, "id">): HotelMutationInput |
       id: room.id,
       capacity: room.capacity ?? extractCapacity(room.descriptionAr, room.descriptionEn),
       adultCapacity: room.adultCapacity, childCapacity: room.childCapacity,
+      childAgeSlots: room.childAgeSlots,
       childrenUnder3Capacity: room.childrenUnder3Capacity, childrenUnder6Capacity: room.childrenUnder6Capacity, children6To12Capacity: room.children6To12Capacity,
       price: Math.max(0, room.price),
       priceEgp: room.priceEgp,
@@ -712,20 +721,30 @@ export default function AdminHotels() {
     if (!isValidPriceInput(roomInput.price) || !isValidPriceInput(roomInput.priceEgp)) { setModalError("أدخل سعر الدولار وسعر الجنيه بقيم صحيحة غير سالبة."); return; }
     if (!roomInput.nameAr.trim()) return;
     if (!Number.isSafeInteger(roomInput.capacity) || roomInput.capacity! < 1) { setModalError("أدخل سعة صحيحة لا تقل عن ضيف واحد."); return; }
-    const limits = [roomInput.adultCapacity, roomInput.childCapacity, roomInput.childrenUnder3Capacity, roomInput.childrenUnder6Capacity, roomInput.children6To12Capacity];
-    if (limits.some(value => !Number.isSafeInteger(value) || value! < 0) || roomInput.adultCapacity! < 1 || roomInput.adultCapacity! > roomInput.capacity! || roomInput.childCapacity! > roomInput.capacity! || limits.slice(2).some(value => value! > roomInput.childCapacity!)) {
-      setModalError("أدخل حدود سعة صحيحة: بالغ واحد على الأقل، ولا تتجاوز السعات الحد الإجمالي أو حد الأطفال."); return;
+    if (!Number.isSafeInteger(roomInput.adultCapacity) || !Number.isSafeInteger(roomInput.childCapacity) ||
+        roomInput.adultCapacity! < 1 || roomInput.adultCapacity! > roomInput.capacity! ||
+        roomInput.childCapacity! < 0 || roomInput.childCapacity! > Math.min(roomInput.capacity!, MAX_HOTEL_ROOM_CAPACITY)) {
+      setModalError("راجع الحد الأقصى للضيوف والبالغين والأطفال في إعدادات الغرفة."); return;
     }
-    const pricingIssue = validateHotelChildPricing(roomInput);
+    const previousRoom = editingRoomIndex === null ? undefined : form.rooms[editingRoomIndex];
+    const legacyLimits = fitLegacyHotelChildLimits(previousRoom, roomInput.capacity!, roomInput.childCapacity);
+    const childFeePolicy = fitHotelChildFeePolicy(roomInput.childFeePolicy, roomInput.childCapacity);
+    const pricing = {
+      ...roomInput,
+      ...legacyLimits,
+      childFeePolicy: childFeePolicy === null && previousRoom?.childFeePolicy === undefined ? undefined : childFeePolicy,
+    };
+    const pricingIssue = validateHotelChildPricing(pricing);
     if (pricingIssue) { setModalError(pricingIssue); return; }
     setModalError(null);
     const newRoom = {
       photos: roomInput.photos,
-      ...pickHotelChildPricing(roomInput),
+      ...pickHotelChildPricing(pricing),
       id: roomInput.id,
       capacity: roomInput.capacity,
       adultCapacity: roomInput.adultCapacity, childCapacity: roomInput.childCapacity,
-      childrenUnder3Capacity: roomInput.childrenUnder3Capacity, childrenUnder6Capacity: roomInput.childrenUnder6Capacity, children6To12Capacity: roomInput.children6To12Capacity,
+      childrenUnder3Capacity: pricing.childrenUnder3Capacity, childrenUnder6Capacity: pricing.childrenUnder6Capacity, children6To12Capacity: pricing.children6To12Capacity,
+      ...unrestrictedHotelChildOccupancy(roomInput, roomInput.childCapacity),
       nameAr: roomInput.nameAr.trim(),
       nameEn: roomInput.nameEn.trim(),
       price: roomInput.price,
@@ -883,9 +902,16 @@ export default function AdminHotels() {
   const handleSave = async () => {
     if (isSaving || modalNeedsReload) return;
     setModalError(null);
-    if (changedPhotoOrder(roomInput, editingRoomIndex === null ? undefined : form.rooms[editingRoomIndex]) ||
+    const savedRoomInput = editingRoomIndex === null ? emptyRoomInput : form.rooms[editingRoomIndex];
+    if (changedPhotoOrder(roomInput, savedRoomInput) ||
         changedPhotoOrder(roomAddOnInput, editingRoomAddOnIndex === null ? undefined : form.roomAddOns[editingRoomAddOnIndex])) {
       setModalError("احفظ تعديل الغرفة أو الترقية أولًا لإرفاق صورها بالفندق.");
+      return;
+    }
+    if (!sameHotelChildAgeSlots(savedRoomInput.childAgeSlots, roomInput.childAgeSlots) ||
+        roomCapacityKeys.some(key => savedRoomInput[key] !== roomInput[key]) ||
+        hotelChildPricingKeys.some(key => !hotelChildPricingFieldMatches(savedRoomInput, roomInput, key))) {
+      setModalError("احفظ إعدادات الغرفة أولًا، ثم احفظ الفندق.");
       return;
     }
     const entries = [{ price: form.price, priceEgp: form.priceEgp }, ...form.rooms, ...form.roomAddOns];
@@ -932,6 +958,7 @@ export default function AdminHotels() {
         capacity: room.capacity,
         adultCapacity: room.adultCapacity, childCapacity: room.childCapacity,
         childrenUnder3Capacity: room.childrenUnder3Capacity, childrenUnder6Capacity: room.childrenUnder6Capacity, children6To12Capacity: room.children6To12Capacity,
+        ...unrestrictedHotelChildOccupancy(room, room.childCapacity),
         nameAr: room.nameAr.trim(),
         nameEn: room.nameEn.trim(),
         price: room.price,
@@ -975,24 +1002,36 @@ export default function AdminHotels() {
     });
     const optionImages = [...mutationInput.rooms, ...mutationInput.addons].some(option => option.photoOrder !== undefined) ||
       [...(editing?.rooms ?? []), ...(editing?.roomAddOns ?? [])].some(option => option.photos?.length);
-    const updateById = calendarEnabled || optionImages;
+    const hasChildAgeSettings = [...mutationInput.rooms, ...(editing?.rooms ?? [])]
+      .some(room => room.childAgeRates?.length || room.childAgeSlots !== undefined || room.childFeePolicy !== undefined);
+    const updateById = calendarEnabled || optionImages || hasChildAgeSettings;
     if (optionImages && editing && [...editing.rooms, ...editing.roomAddOns].some(option => !option.id)) {
       setModalError("يلزم وجود معرّف لكل غرفة وترقية لحفظ صورها. أعد تحميل الفندق قبل المحاولة.");
       return;
     }
+    if (hasChildAgeSettings && editing?.rooms.some(room => !room.id)) {
+      setModalError("يلزم وجود معرّف لكل غرفة لحفظ إعدادات أعمار الأطفال. أعد تحميل الفندق قبل المحاولة.");
+      return;
+    }
 
-    const roomPricingWrites = mutationInput.rooms.filter(room => {
-      if (!hotelChildPricingKeys.some(key => room[key] !== undefined)) return false;
-      const previous = updateById && room.id ? editing?.rooms.find(saved => saved.id === room.id) : undefined;
-      return !previous || hotelChildPricingKeys.some(key => room[key] !== previous[key]);
-    });
     if (updateById && editing) {
-      const pending = new Set(roomPricingWrites);
       mutationInput.rooms = mutationInput.rooms.map(room => {
-        if (pending.has(room)) return room;
-        return { ...room, freeChildCount: undefined, extraChildNightlyRate: undefined, extraChildNightlyRateEgp: undefined };
+        const previous = room.id ? editing.rooms.find(saved => saved.id === room.id) : undefined;
+        if (!previous) return room;
+        const changedRoom = { ...room };
+        if (sameHotelChildAgeSlots(previous.childAgeSlots, room.childAgeSlots)) delete changedRoom.childAgeSlots;
+        const legacyPricingChanged = legacyHotelChildPricingKeys.some(key =>
+          room[key] !== undefined && !hotelChildPricingFieldMatches(previous, room, key));
+        for (const key of hotelChildPricingKeys) {
+          const unchanged = key === "childAgeRates" || key === "childFeePolicy"
+            ? hotelChildPricingFieldMatches(previous, room, key) : !legacyPricingChanged;
+          if (unchanged) delete changedRoom[key];
+        }
+        return changedRoom;
       });
     }
+    const roomChildSettingsWrites = mutationInput.rooms.filter(room =>
+      room.childAgeSlots !== undefined || hotelChildPricingKeys.some(key => room[key] !== undefined));
 
     setIsSaving(true);
     let photoWriteAccepted = false;
@@ -1041,31 +1080,32 @@ export default function AdminHotels() {
         setModalError("استقبل الخادم الطلب لكنه لم يؤكد حفظ أسعار الجنيه. يلزم تحديث الباك إند؛ احتفظ بالقيم المدخلة لحين الربط.");
         return;
       }
-      const capacityKeys = ["adultCapacity", "childCapacity", "childrenUnder3Capacity", "childrenUnder6Capacity", "children6To12Capacity"] as const;
-      const capacitiesRetained = payload.rooms.every(room => room.adultCapacity === undefined || nextHotel.rooms.some(saved =>
-        (room.id ? saved.id === room.id : saved.nameAr === room.nameAr) && capacityKeys.every(key => saved[key] === room[key])));
+      const matchedRooms = matchSavedHotelRooms(nextHotel.rooms, mutationInput.rooms, updateById);
+      const capacitiesRetained = mutationInput.rooms.every(room => {
+        if (!roomCapacityKeys.some(key => room[key] !== undefined)) return true;
+        const saved = matchedRooms.get(room);
+        return saved && roomCapacityKeys.every(key => room[key] === undefined || (saved[key] ?? null) === room[key]);
+      });
       if (!capacitiesRetained) {
         setModalError("لم يؤكد الخادم حفظ حدود سعة البالغين والأطفال. يلزم تحديث الباك إند قبل اعتمادها؛ القيم ما زالت في النموذج.");
         return;
       }
-      const childPricingRetained = roomPricingWrites.every(room => nextHotel.rooms.some(saved =>
-        (room.id && updateById ? saved.id === room.id : saved.nameAr === room.nameAr) &&
-        hotelChildPricingKeys.every(key => {
-          const expected = room[key];
-          if (expected === undefined) return true;
-          return (saved[key] ?? null) === (typeof expected === "string" ? normalizeHotelChildRate(expected) : expected);
-        })));
-      if (!childPricingRetained) {
-        const rooms = restoreHotelChildPricingDraft(nextHotel.rooms, roomPricingWrites, updateById);
+      const childSettingsRetained = roomChildSettingsWrites.every(room => {
+        const saved = matchedRooms.get(room);
+        return saved && (room.childAgeSlots === undefined || sameHotelChildAgeSlots(saved.childAgeSlots, room.childAgeSlots)) &&
+          hotelChildPricingKeys.every(key => room[key] === undefined || hotelChildPricingFieldMatches(saved, room, key));
+      });
+      if (!childSettingsRetained) {
+        const rooms = restoreHotelRoomChildSettingsDraft(nextHotel.rooms, roomChildSettingsWrites, updateById);
         if (!rooms) {
           setModalNeedsReload(true);
-          setModalError("تم حفظ الفندق ولم يتأكد حفظ الرسوم. أعد فتح الفندق لمراجعة معرّفات الغرف قبل إعادة المحاولة.");
+          setModalError("تم حفظ الفندق ولم يتأكد حفظ إعدادات الأطفال. أعد فتح الفندق لمراجعة معرّفات الغرف قبل إعادة المحاولة.");
           return;
         }
         resetFormState();
         setEditing(nextHotel);
         setForm({ ...cloneHotel(nextHotel), rooms });
-        setModalError("لم يؤكد الخادم حفظ رسوم الأطفال. القيم ما زالت في النموذج.");
+        setModalError("لم يؤكد الخادم حفظ إعدادات الأطفال. القيم ما زالت في النموذج.");
         return;
       }
       setNotice({
@@ -1568,25 +1608,24 @@ export default function AdminHotels() {
                     <input value={roomInput.descriptionEn} onChange={(e) => setRoomInput({ ...roomInput, descriptionEn: e.target.value })} placeholder="Description in English" dir="ltr" className="border border-[#E5E7EB] rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-[#111] transition-colors" />
                   </div>
                   <div className="grid grid-cols-1 gap-2">
-                    <label className="grid max-w-xs gap-1 text-sm font-medium text-slate-700">أقصى عدد ضيوف للغرفة
-                      <input type="number" min={1} step={1} value={roomInput.capacity ?? ""} onChange={event => setRoomInput({ ...roomInput, capacity: event.target.value === "" ? undefined : Number(event.target.value) })} className="rounded-xl border border-slate-300 px-3 py-2.5" />
-                    </label>
-                    <p className="text-xs text-slate-500">الحد الإجمالي يشمل البالغين والأطفال. لكل فئة عمرية حدّ مستقل ضمن الحد الإجمالي للأطفال.</p>
-                    <div className="grid grid-cols-2 gap-2 md:grid-cols-3">
-                      {([
-                        ["adultCapacity", "أقصى البالغين"], ["childCapacity", "أقصى الأطفال"],
-                        ["childrenUnder3Capacity", "أطفال أقل من ٣ سنوات"], ["childrenUnder6Capacity", "أطفال من ٣ إلى ٥ سنوات"],
-                        ["children6To12Capacity", "أطفال من ٦ إلى ١٢ سنة"],
-                      ] as const).map(([key, label]) => <label key={key} className="grid gap-1 text-sm font-medium text-slate-700">{label}
-                        <input type="number" min={key === "adultCapacity" ? 1 : 0} step={1} value={roomInput[key] ?? ""} onChange={event => setRoomInput({ ...roomInput, [key]: event.target.value === "" ? undefined : Number(event.target.value) })} className="min-w-0 rounded-xl border border-slate-300 px-3 py-2.5" />
-                      </label>)}
-                    </div>
-                    <DualPriceInputs label="سعر الغرفة / ليلة" usd={roomInput.price} egp={roomInput.priceEgp} onChange={(price, priceEgp) => setRoomInput({ ...roomInput, price, priceEgp })} />
-                    <HotelRoomChildPricingFields
-                      pricing={roomInput}
-                      childLimit={Math.min(roomInput.capacity ?? Infinity, roomInput.childCapacity ?? Infinity)}
-                      onChange={change => setRoomInput(current => ({ ...current, ...change }))}
+                    <HotelRoomChildSettings
+                      pricing={roomInput} childCapacity={roomInput.childCapacity}
+                      maxChildCapacity={Math.min(roomInput.capacity ?? MAX_HOTEL_ROOM_CAPACITY, MAX_HOTEL_ROOM_CAPACITY)}
+                      onChildCapacityChange={childCapacity => setRoomInput(current => ({ ...current, childCapacity }))}
+                      onChildFeePolicyChange={childFeePolicy => setRoomInput(current => ({ ...current, childFeePolicy }))}
+                      guestCapacity={
+                        <div className="grid gap-2 sm:grid-cols-2">
+                          {([["capacity", "أقصى عدد ضيوف للغرفة"], ["adultCapacity", "أقصى عدد بالغين"]] as const)
+                            .map(([key, label]) => <label key={key} className="grid gap-1 text-sm font-medium text-slate-700">
+                              {label}
+                              <HotelCapacityInput min={1} max={key === "capacity" ? MAX_HOTEL_ROOM_CAPACITY : roomInput.capacity ?? MAX_HOTEL_ROOM_CAPACITY} value={roomInput[key] ?? ""}
+                                onChange={value => setRoomInput({ ...roomInput, [key]: value === "" ? undefined : Number(value) })}
+                                className="min-w-0 rounded-xl border border-slate-300 px-3 py-2.5" />
+                            </label>)}
+                        </div>
+                      }
                     />
+                    <DualPriceInputs label="سعر الغرفة / ليلة" usd={roomInput.price} egp={roomInput.priceEgp} onChange={(price, priceEgp) => setRoomInput({ ...roomInput, price, priceEgp })} />
                     <HotelOptionPhotoFields key={`room-photos-${editingRoomIndex ?? "new"}`} label="صور الغرفة" photos={roomInput.photos ?? []} disabled={isSaving}
                       onChange={photos => setRoomInput(current => ({ ...current, photos }))} onPreview={url => optionPreviewUrls.current.add(url)} />
                   </div>
@@ -1619,7 +1658,7 @@ export default function AdminHotels() {
                       {room.descriptionAr && (
                         <p className="text-xs text-[#6B7280] mt-1">{room.descriptionAr}</p>
                       )}
-                      {room.adultCapacity !== undefined && <p className="mt-1 text-xs text-slate-600">البالغون: {room.adultCapacity} · الأطفال: {room.childCapacity} · أقل من ٣: {room.childrenUnder3Capacity} · ٣–٥: {room.childrenUnder6Capacity} · ٦–١٢: {room.children6To12Capacity}</p>}
+                      {room.adultCapacity !== undefined && <p className="mt-1 text-xs text-slate-600">البالغون: {room.adultCapacity} · الأطفال: {room.childCapacity}</p>}
                       {room.descriptionEn && (
                         <p className="text-xs text-[#9CA3AF] mt-0.5" dir="ltr">{room.descriptionEn}</p>
                       )}

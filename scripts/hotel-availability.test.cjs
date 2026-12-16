@@ -38,7 +38,7 @@ test("option photos are attached to their multipart row, including photo-only up
   assert.deepEqual(JSON.parse(body.get("addons"))[0].photo_order, []);
 });
 
-test("room capacity distinguishes each room's adults, children, and configured ages", () => {
+test("room capacity separates the guest limits from age restrictions and free places", () => {
   const { createHotelRecord } = require("../lib/hotel-service.ts");
   const { formatHotelRoomCapacity } = require("../lib/hotel-room-capacity.ts");
   const { rooms } = createHotelRecord({ ...demoHotel, rooms: [
@@ -50,24 +50,53 @@ test("room capacity distinguishes each room's adults, children, and configured a
   ] });
 
   assert.deepEqual(rooms.map(room => formatHotelRoomCapacity(room, true)), [
-    "السعة: 3 بالغين · طفل واحد أقل من 3 سنوات · 0 أطفال مجانًا لكل غرفة",
-    "السعة: بالغان · طفل واحد من 3 إلى 5 سنوات · 1 طفل مجاني لكل غرفة",
-    "السعة: بالغ واحد",
+    { summary: "4 ضيوف كحد أقصى · البالغون حتى 3 · الأطفال حتى 1",
+      ageNote: "تستقبل الغرفة أطفالًا دون 3 سنوات.", feeNote: null },
+    { summary: "3 ضيوف كحد أقصى · البالغون حتى 2 · الأطفال حتى 1",
+      ageNote: "تستقبل الغرفة أطفالًا من 3 إلى 5 سنوات.", feeNote: "طفل واحد مجانًا لكل غرفة." },
+    { summary: "ضيف واحد كحد أقصى · للبالغين فقط", ageNote: null, feeNote: null },
   ]);
-  assert.equal(formatHotelRoomCapacity(rooms[0], false), "Capacity: 3 adults · 1 child under 3 years · 0 children free per room");
-  assert.equal(formatHotelRoomCapacity(rooms[1], false), "Capacity: 2 adults · 1 child aged 3 to 5 · 1 child free per room");
+  assert.equal(formatHotelRoomCapacity(rooms[0], false).summary, "4 guests max · Up to 3 adults · Up to 1 child");
+  assert.equal(formatHotelRoomCapacity(rooms[1], false).feeNote, "1 child free per room.");
 });
 
 test("room capacity retains the overall limit and never guesses missing occupancy details", () => {
   const { formatHotelRoomCapacity } = require("../lib/hotel-room-capacity.ts");
-  assert.equal(formatHotelRoomCapacity({ capacity: 4 }, true), "السعة: 4 ضيوف");
-  assert.equal(formatHotelRoomCapacity({ capacity: 4, adultCapacity: 3 }, false), "Capacity: 4 guests · 3 adults");
+  assert.deepEqual(formatHotelRoomCapacity({ capacity: 4 }, true),
+    { summary: "4 ضيوف كحد أقصى", ageNote: null, feeNote: null });
+  assert.equal(formatHotelRoomCapacity({ capacity: 4, adultCapacity: 3 }, false).summary, "4 guests max · Up to 3 adults");
+  assert.equal(formatHotelRoomCapacity({ capacity: 3, adultCapacity: 1, childCapacity: 1 }, true).summary,
+    "ضيفان كحد أقصى · البالغون حتى 1 · الأطفال حتى 1");
   assert.equal(formatHotelRoomCapacity({ capacity: 4, adultCapacity: 3, childCapacity: 2,
-    childrenUnder3Capacity: 1, childrenUnder6Capacity: 2, children6To12Capacity: 1 }, false),
-    "Capacity: 4 guests total · 3 adults · 2 children (by age: 0–2: 1, 3–5: 2, 6–12: 1)");
-  assert.equal(formatHotelRoomCapacity({ capacity: 4, adultCapacity: 2, childCapacity: 2,
-    childrenUnder3Capacity: 1, childrenUnder6Capacity: 1, children6To12Capacity: 1, freeChildCount: 1 }, true),
-    "السعة: بالغان · طفلان (طفل لكل فئة: \u20660–2\u2069، \u20663–5\u2069، \u20666–12\u2069 سنة) · 1 طفل مجاني لكل غرفة");
+    childrenUnder3Capacity: 1, childrenUnder6Capacity: 2, children6To12Capacity: 1 }, false).summary,
+    "4 guests max · Up to 3 adults · Up to 2 children");
+});
+
+test("guest room labels skip dormant legacy limits and allowances", () => {
+  const { formatHotelRoomCapacity } = require("../lib/hotel-room-capacity.ts");
+  const room = { capacity: 4, adultCapacity: 2, childCapacity: 2, childrenUnder3Capacity: 1, freeChildCount: 1 };
+  assert.deepEqual(formatHotelRoomCapacity({
+    ...room, childAgeSlots: [3, 12],
+    childAgeRates: [{ age: 0, untilAge: 3, nightlyRate: "0", nightlyRateEgp: "0" }],
+  }, false), {
+    summary: "4 guests max · Up to 2 adults · Up to 2 children",
+    ageNote: "The number of children allowed depends on their ages.",
+    feeNote: "Child fees are based on age.",
+  });
+  assert.deepEqual(formatHotelRoomCapacity({
+    ...room, childAgeSlots: [13, 13],
+    childFeePolicy: { freeUnderBySlot: [4, 4], nightlyRate: "40.00", nightlyRateEgp: null },
+  }, true), {
+    summary: "4 ضيوف كحد أقصى · البالغون حتى 2 · الأطفال حتى 2",
+    ageNote: null,
+    feeNote: "طفلان مجانيان بعمر 3 سنوات أو أقل لكل غرفة.",
+  });
+  const mixedExemptions = formatHotelRoomCapacity({
+    ...room, childAgeSlots: [6, 6],
+    childFeePolicy: { freeUnderBySlot: [4, 7], nightlyRate: "40.00", nightlyRateEgp: null },
+  }, true);
+  assert.equal(mixedExemptions.ageNote, "تستقبل الغرفة أطفالًا بعمر 5 سنوات أو أقل.");
+  assert.equal(mixedExemptions.feeNote, "طفل مجاني بعمر 3 سنوات أو أقل، وطفل مجاني بعمر 6 سنوات أو أقل لكل غرفة.");
 });
 
 test("stay duration excludes checkout across months and uses natural labels", () => {
@@ -211,6 +240,53 @@ test("a dated cart uses the quote once and never uses an old rate or another cur
   assert.equal(calculateHotelLineCost(hotel, 99), 24400);
   assert.ok(Number.isNaN(calculateHotelLineCost({ ...hotel, stayQuoteCurrent: false }, 2)));
   assert.ok(Number.isNaN(calculateHotelLineCost({ pricePerNight: 500, requiresStayQuote: true }, 2)));
+});
+
+test("a larger family gets the lower-priced two-room combination confirmed for its ages", async () => {
+  const { recommendHotelRooms } = require("../lib/hotel-room-recommendation.ts");
+  const double = { room_id: "double", capacity: 4, adult_capacity: 2, child_capacity: 2,
+    max_quantity: 3, unit_stay_total: "100.00" };
+  const single = { room_id: "single", capacity: 2, adult_capacity: 1, child_capacity: 1,
+    max_quantity: 1, unit_stay_total: "70.00" };
+  const initial = { adults: 2, children: 3, child_ages: [2, 3, 10], available_room_types: [double, single],
+    rooms: [{ room_id: "double", quantity: 3 }], total: "300.00", room_total: "300.00" };
+  const roomIds = new Set(["double", "single"]);
+  const mixed = [{ room_id: "double", quantity: 1 }, { room_id: "single", quantity: 1 }];
+  const doubles = [{ room_id: "double", quantity: 2 }];
+  const options = [];
+  const best = await recommendHotelRooms(initial, roomIds, async rooms => {
+    options.push(rooms);
+    const total = rooms.length === 2 ? "210.00" : "240.00";
+    return { ...initial, rooms, total };
+  });
+  assert.deepEqual(best.rooms, mixed);
+  assert.deepEqual(options.slice(0, 2), [mixed, doubles]);
+  assert.ok(options.every(rooms => rooms.every(room => room.room_id !== "single" || room.quantity === 1)));
+
+  const sameCount = await recommendHotelRooms({ ...initial, rooms: doubles, total: "240.00", room_total: "200.00" },
+    roomIds, async rooms => ({ ...initial, rooms, total: "210.00" }));
+  assert.deepEqual(sameCount.rooms, mixed);
+});
+
+test("an unsuitable single room falls back to two doubles or the verified original allocation", async () => {
+  const { recommendHotelRooms } = require("../lib/hotel-room-recommendation.ts");
+  const { HotelAvailabilityError } = require("../lib/hotel-stay.ts");
+  const initial = { adults: 2, children: 3, child_ages: [3, 3, 10], rooms: [{ room_id: "double", quantity: 3 }],
+    total: "300.00", room_total: "300.00", available_room_types: [
+      { room_id: "double", capacity: 4, adult_capacity: 2, child_capacity: 2, max_quantity: 3, unit_stay_total: "100.00" },
+      { room_id: "single", capacity: 2, adult_capacity: 1, child_capacity: 1, max_quantity: 1, unit_stay_total: "70.00" },
+    ] };
+  const roomIds = new Set(["double", "single"]);
+  const best = await recommendHotelRooms(initial, roomIds, async rooms => {
+    if (rooms.some(room => room.room_id === "single")) {
+      throw new HotelAvailabilityError("Children do not fit", 409, "ROOM_CAPACITY_EXCEEDED");
+    }
+    return { ...initial, rooms, total: null, room_total: "200.00" };
+  });
+  assert.deepEqual(best.rooms, [{ room_id: "double", quantity: 2 }]);
+  assert.equal(await recommendHotelRooms(initial, roomIds, async () => {
+    throw new HotelAvailabilityError("Room unavailable", 409, "STAY_UNAVAILABLE");
+  }), initial);
 });
 
 test("public search and quote send exact criteria without admin credentials; calendar reads and saves authenticate", async t => {
@@ -411,8 +487,230 @@ test("room pricing rejects an allowance above the effective child capacity", () 
   assert.equal(validateHotelChildPricing({ capacity: 2, childCapacity: 0, freeChildCount: 0 }), undefined);
 });
 
+test("exact-age prices persist explicit zero and reject an unconfirmed write or clear", async t => {
+  const { updateHotelRoomOccupancy } = require("../lib/hotel-service.ts");
+  const hotel = structuredClone(demoHotel);
+  const room = hotel.rooms[0];
+  const childAgeRates = [
+    { age: 10, nightlyRate: "40", nightlyRateEgp: null },
+    { age: 3, nightlyRate: "0", nightlyRateEgp: "0" },
+  ];
+  const writes = [];
+  let persist = false;
+  t.mock.method(globalThis, "fetch", async (_url, init) => {
+    if (init.method !== "PATCH") return Response.json(hotel);
+    assert.equal(init.body.get("rooms_write_mode"), "by_id");
+    const [entry] = JSON.parse(init.body.get("rooms"));
+    writes.push(entry);
+    if (persist && Object.hasOwn(entry, "child_age_rates")) {
+      room.child_age_rates = entry.child_age_rates.toReversed();
+    }
+    if (persist && Object.hasOwn(entry, "capacity")) room.capacity = entry.capacity;
+    return Response.json({ id: hotel.id });
+  });
+
+  await assert.rejects(updateHotelRoomOccupancy(hotel.id, room.id, { childAgeRates }), { status: 409 });
+  persist = true;
+  const saved = await updateHotelRoomOccupancy(hotel.id, room.id, { childAgeRates });
+  assert.deepEqual(writes[1], { id: room.id, child_age_rates: [
+    { age: 3, nightly_rate: "0.00", nightly_rate_egp: "0.00" },
+    { age: 10, nightly_rate: "40.00", nightly_rate_egp: null },
+  ] });
+  assert.deepEqual(saved.childAgeRates, [
+    { age: 3, nightlyRate: "0.00", nightlyRateEgp: "0.00" },
+    { age: 10, nightlyRate: "40.00", nightlyRateEgp: null },
+  ]);
+  assert.deepEqual((await updateHotelRoomOccupancy(hotel.id, room.id, { capacity: 3 })).childAgeRates, saved.childAgeRates);
+  assert.deepEqual(writes[2], { id: room.id, capacity: 3 });
+  persist = false;
+  await assert.rejects(updateHotelRoomOccupancy(hotel.id, room.id, { childAgeRates: [] }), { status: 409 });
+  persist = true;
+  assert.deepEqual((await updateHotelRoomOccupancy(hotel.id, room.id, { childAgeRates: [] })).childAgeRates, []);
+  assert.deepEqual(writes[4], { id: room.id, child_age_rates: [] });
+});
+
+test("the room editor rejects incomplete, repeated or invalid age prices", () => {
+  const { validateHotelChildPricing } = require("../lib/hotel-child-pricing.ts");
+  const rule = { age: 3, nightlyRate: "0", nightlyRateEgp: null };
+  for (const childAgeRates of [
+    [rule, rule], [{ ...rule, age: null }], [{ ...rule, age: 13 }],
+    [{ ...rule, age: 3.5 }], [{ ...rule, nightlyRate: null }],
+    [{ ...rule, nightlyRate: "-1" }], [{ ...rule, nightlyRate: "1.001" }],
+  ]) {
+    assert.ok(validateHotelChildPricing({ childAgeRates }));
+  }
+  assert.equal(validateHotelChildPricing({ childAgeRates: [rule, { ...rule, age: 12 }] }), undefined);
+});
+
+test("age price ranges stay independent of slot cutoffs and survive the hotel write", async t => {
+  const { updateHotelRoomOccupancy } = require("../lib/hotel-service.ts");
+  const hotel = structuredClone(demoHotel);
+  const room = hotel.rooms[0];
+  const edit = {
+    childCapacity: 2,
+    childAgeSlots: [3, 12],
+    childAgeRates: [
+      { age: 0, untilAge: 3, nightlyRate: "0", nightlyRateEgp: "0" },
+      { age: 3, untilAge: 12, nightlyRate: "40", nightlyRateEgp: null },
+    ],
+  };
+  const writes = [];
+  t.mock.method(globalThis, "fetch", async (_url, init) => {
+    if (init.method === "PATCH") {
+      const [entry] = JSON.parse(init.body.get("rooms"));
+      writes.push(entry);
+      const { child_age_slots, ...otherFields } = entry;
+      Object.assign(room, otherFields);
+      if (writes.length > 1) room.child_age_slots = child_age_slots.toReversed();
+    }
+    return Response.json(hotel);
+  });
+
+  await assert.rejects(updateHotelRoomOccupancy(hotel.id, room.id, edit), { status: 409 });
+  const saved = await updateHotelRoomOccupancy(hotel.id, room.id, edit);
+  assert.deepEqual(writes[1].child_age_slots, [3, 12]);
+  assert.deepEqual(writes[1].child_age_rates.map(rule => rule.nightly_rate),
+    ["0.00", "0.00", "0.00", "40.00", "40.00", "40.00", "40.00", "40.00", "40.00", "40.00", "40.00", "40.00"]);
+  assert.equal(writes[1].child_age_rates[11].age, 11);
+  assert.deepEqual(saved.childAgeSlots, [3, 12]);
+  assert.deepEqual(saved.childAgeRates, [
+    { age: 0, untilAge: 3, nightlyRate: "0.00", nightlyRateEgp: "0.00" },
+    { age: 3, untilAge: 12, nightlyRate: "40.00", nightlyRateEgp: null },
+  ]);
+  await assert.rejects(updateHotelRoomOccupancy(hotel.id, room.id, { childCapacity: 2, childAgeSlots: [3, null] }), { status: 400 });
+  await assert.rejects(updateHotelRoomOccupancy(hotel.id, room.id, { childCapacity: 2, childAgeSlots: [3] }), { status: 400 });
+  assert.equal(writes.length, 2);
+  const cleared = await updateHotelRoomOccupancy(hotel.id, room.id, { childAgeSlots: [] });
+  assert.deepEqual(writes[2], { id: room.id, child_age_slots: [] });
+  assert.deepEqual(cleared.childAgeSlots, []);
+  assert.deepEqual(cleared.childAgeRates, saved.childAgeRates);
+  const { unrestrictedHotelChildAgeCutoff } = require("../lib/hotel-child-occupancy.ts");
+  room.children_6_to_12_capacity = 1;
+  const allAges = await updateHotelRoomOccupancy(hotel.id, room.id, {
+    childAgeSlots: Array.from({ length: 2 }, () => unrestrictedHotelChildAgeCutoff),
+  });
+  assert.deepEqual(writes[3], { id: room.id, child_age_slots: [13, 13] });
+  assert.deepEqual(allAges.childAgeSlots, [13, 13]);
+  assert.equal(allAges.children6To12Capacity, 1);
+  assert.deepEqual(allAges.childAgeRates, saved.childAgeRates);
+});
+
+test("dashboard room writes accept all child ages within the saved capacity", () => {
+  const { unrestrictedHotelChildOccupancy } = require("../lib/hotel-child-occupancy.ts");
+  const oldRoom = { childAgeSlots: [3, 12], children6To12Capacity: 1 };
+  assert.deepEqual(unrestrictedHotelChildOccupancy({}, 2), { childAgeSlots: [13, 13] });
+  assert.deepEqual(unrestrictedHotelChildOccupancy(oldRoom, 3), { childAgeSlots: [13, 13, 13] });
+  assert.deepEqual(unrestrictedHotelChildOccupancy(oldRoom, 0), { childAgeSlots: [] });
+  assert.deepEqual(unrestrictedHotelChildOccupancy(oldRoom), {
+    childAgeSlots: [], children6To12Capacity: null,
+  });
+  assert.deepEqual(unrestrictedHotelChildOccupancy({ childrenUnder3Capacity: 0, childrenUnder6Capacity: 0, children6To12Capacity: 0 }),
+    { childAgeSlots: undefined });
+});
+
+test("reducing room capacity keeps saved legacy child limits within the new aggregate limit", () => {
+  const { fitLegacyHotelChildLimits } = require("../lib/hotel-child-occupancy.ts");
+  const room = { capacity: 4, childCapacity: 3, childrenUnder3Capacity: 3, childrenUnder6Capacity: 1,
+    children6To12Capacity: null, freeChildCount: 3 };
+  assert.deepEqual(fitLegacyHotelChildLimits(room, 4, 3), {});
+  assert.deepEqual(fitLegacyHotelChildLimits(room, 4, 2), { childrenUnder3Capacity: 2, freeChildCount: 2 });
+  assert.deepEqual(fitLegacyHotelChildLimits(room, 4, 0), {});
+});
+
+test("age-qualified exemptions apply to one child each, regardless of child order", () => {
+  const { countExemptHotelChildren, fitHotelChildFeePolicy } = require("../lib/hotel-child-pricing.ts");
+  assert.equal(countExemptHotelChildren([2, 2], [3, 6]), 2);
+  assert.equal(countExemptHotelChildren([4, 2], [3, 6]), 2);
+  assert.equal(countExemptHotelChildren([4, 4], [3, 6]), 1);
+  assert.equal(countExemptHotelChildren([10, 2], [3, 6]), 1);
+  assert.equal(countExemptHotelChildren([3, 6], [3, 6]), 1);
+  assert.equal(countExemptHotelChildren([10], [3, 6]), 0);
+  assert.equal(countExemptHotelChildren([2, 2], [null, 3]), 1);
+  const policy = { freeUnderBySlot: [3, 6], nightlyRate: "40.00", nightlyRateEgp: null };
+  assert.deepEqual(fitHotelChildFeePolicy(policy, 3).freeUnderBySlot, [3, 6, null]);
+  assert.deepEqual(fitHotelChildFeePolicy(policy, 1).freeUnderBySlot, [3]);
+  assert.equal(fitHotelChildFeePolicy(policy, 0), null);
+});
+
+test("inclusive exemption options cover ages three, six, and twelve at their boundaries", () => {
+  const { countExemptHotelChildren, validateHotelChildFeePolicy } = require("../lib/hotel-child-pricing.ts");
+  const policy = { freeUnderBySlot: [4, 4], nightlyRate: "40", nightlyRateEgp: null };
+  assert.equal(validateHotelChildFeePolicy(policy, 2), undefined);
+  assert.equal(countExemptHotelChildren([3, 10], policy.freeUnderBySlot), 1);
+  assert.equal(countExemptHotelChildren([3, 3], policy.freeUnderBySlot), 2);
+  assert.equal(countExemptHotelChildren([4], [4]), 0);
+  assert.equal(countExemptHotelChildren([6, 7], [7, 7]), 1);
+  assert.equal(countExemptHotelChildren([12, 13], [13, 13]), 1);
+});
+
+test("the editor persists a separate exemption policy and rejects unconfirmed settings", async t => {
+  const { updateHotelRoomOccupancy } = require("../lib/hotel-service.ts");
+  const hotel = structuredClone(demoHotel);
+  const room = hotel.rooms[0];
+  room.child_capacity = 2;
+  room.child_age_slots = [6, 12];
+  const childFeePolicy = { freeUnderBySlot: [3, 6], nightlyRate: "40", nightlyRateEgp: null };
+  const writes = [];
+  t.mock.method(globalThis, "fetch", async (_url, init) => {
+    if (init.method === "PATCH") {
+      const [entry] = JSON.parse(init.body.get("rooms"));
+      writes.push(entry);
+      if (writes.length > 1) Object.assign(room, entry);
+    }
+    return Response.json(hotel);
+  });
+
+  await assert.rejects(updateHotelRoomOccupancy(hotel.id, room.id, { childFeePolicy }), { status: 409 });
+  const saved = await updateHotelRoomOccupancy(hotel.id, room.id, { childFeePolicy });
+  assert.deepEqual(writes[1], { id: room.id, child_fee_policy: {
+    free_under_by_slot: [3, 6], nightly_rate: "40.00", nightly_rate_egp: null,
+  } });
+  assert.deepEqual(saved.childAgeSlots, [6, 12]);
+  assert.deepEqual(saved.childFeePolicy, { ...childFeePolicy, nightlyRate: "40.00" });
+  await assert.rejects(updateHotelRoomOccupancy(hotel.id, room.id, {
+    childCapacity: 1, childFeePolicy,
+  }), { status: 400 });
+  const cleared = await updateHotelRoomOccupancy(hotel.id, room.id, { childFeePolicy: null });
+  assert.equal(cleared.childFeePolicy, null);
+  assert.equal(writes[2].child_fee_policy, null);
+  const inclusive = await updateHotelRoomOccupancy(hotel.id, room.id, {
+    childFeePolicy: { ...childFeePolicy, freeUnderBySlot: [4, 7] },
+  });
+  assert.deepEqual(writes[3].child_fee_policy.free_under_by_slot, [4, 7]);
+  assert.deepEqual(inclusive.childFeePolicy.freeUnderBySlot, [4, 7]);
+
+  const egyptianRate = await updateHotelRoomOccupancy(hotel.id, room.id, {
+    childFeePolicy: { ...inclusive.childFeePolicy, nightlyRateEgp: "2000.5" },
+  });
+  assert.deepEqual(writes[4].child_fee_policy, {
+    free_under_by_slot: [4, 7], nightly_rate: "40.00", nightly_rate_egp: "2000.50",
+  });
+  assert.equal(egyptianRate.childFeePolicy.nightlyRateEgp, "2000.50");
+});
+
+test("room policy acknowledgement never reuses a saved room for a different submitted room", () => {
+  const { matchSavedHotelRooms } = require("../lib/hotel-child-pricing.ts");
+  const first = { nameAr: "غرفة", nameEn: "Pool View" };
+  const second = { nameAr: "غرفة", nameEn: "Garden View" };
+  const saved = [{ ...first, id: "room-a" }, { ...second, id: "room-b" }];
+  const matched = matchSavedHotelRooms(saved, [second, first], true);
+  assert.equal(matched.get(first)?.id, "room-a");
+  assert.equal(matched.get(second)?.id, "room-b");
+  const missing = matchSavedHotelRooms(saved.slice(0, 1), [second, first, { ...first }], true);
+  assert.equal(missing.size, 1);
+  assert.equal(missing.get(second), undefined);
+});
+
+test("overlapping age bands cannot assign two prices to the same child", () => {
+  const { validateHotelChildPricing } = require("../lib/hotel-child-pricing.ts");
+  assert.ok(validateHotelChildPricing({ childAgeRates: [
+    { age: 0, untilAge: 4, nightlyRate: "0", nightlyRateEgp: "0" },
+    { age: 3, untilAge: 12, nightlyRate: "40", nightlyRateEgp: null },
+  ] }));
+});
+
 test("a child pricing retry uses the room ID assigned by the accepted save", () => {
-  const { restoreHotelChildPricingDraft } = require("../lib/hotel-child-pricing.ts");
+  const { restoreHotelRoomChildSettingsDraft: restoreHotelChildPricingDraft } = require("../lib/hotel-child-pricing.ts");
   const draft = { nameAr: "غرفة عائلية", nameEn: "Family room", freeChildCount: 1, extraChildNightlyRate: "15.00" };
   const saved = { id: "assigned-room", nameAr: draft.nameAr, nameEn: draft.nameEn, freeChildCount: undefined };
   assert.deepEqual(restoreHotelChildPricingDraft([saved], [draft], true), [{ ...draft, id: "assigned-room", extraChildNightlyRateEgp: undefined }]);
