@@ -1,8 +1,8 @@
-import { ADMIN_WHATSAPP, NationalityId } from "./airport-config";
+import { ADMIN_WHATSAPP } from "./airport-config";
 import { formatPrice } from "./currency";
 
 export interface AirportFormData {
-    nationalityId: NationalityId;
+    nationalityId: string;
     nationalityLabel: string;
     serviceType: "24h" | "72h";
     basePrice: number;

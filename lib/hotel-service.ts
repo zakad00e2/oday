@@ -242,7 +242,7 @@ export interface HotelRecord {
 export interface HotelMutationRoomInput extends HotelChildPricing {
   photoOrder?: HotelOptionPhotoDraft[];
   id?: string;
-  capacity: number;
+  capacity?: number;
   adultCapacity?: number;
   childCapacity?: number;
   childAgeSlots?: HotelChildAgeSlots;
@@ -516,6 +516,12 @@ export function getHotelMealPlanLabel(mealPlan: HotelMealPlan, language: HotelLa
   };
 
   return labels[mealPlan]?.[language] ?? "";
+}
+
+export function getGuestHotelMealPlanLabel(mealPlan: HotelMealPlan, language: HotelLanguage) {
+  return mealPlan === "BREAKFAST_AND_DINNER" && language === "ar"
+    ? "إقامة كاملة"
+    : getHotelMealPlanLabel(mealPlan, language);
 }
 
 function titleCase(value: string) {
@@ -861,7 +867,7 @@ function buildCreateFormData(
   const rooms = input.rooms.map((room, index) => ({
     photo_order: writeOptionPhotos(formData, room.photoOrder, `roomPhotos[${index}]`),
     ...(roomUpdate && room.id ? { id: room.id } : {}),
-    capacity: String(Math.max(1, room.capacity)),
+    capacity: room.capacity === undefined ? undefined : String(Math.max(1, room.capacity)),
     adult_capacity: room.adultCapacity,
     child_capacity: room.childCapacity,
     child_age_slots: room.childAgeSlots,
@@ -875,12 +881,12 @@ function buildCreateFormData(
       {
         language: "ar",
         name: room.nameAr.trim(),
-        description: room.descriptionAr.trim(),
+        description: room.descriptionAr.trim() || undefined,
       },
       {
         language: "en",
         name: room.nameEn.trim(),
-        description: room.descriptionEn.trim(),
+        description: room.descriptionEn.trim() || undefined,
       },
     ],
   }));

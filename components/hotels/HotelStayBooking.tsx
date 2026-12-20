@@ -19,19 +19,23 @@ import HotelDatePicker from "./HotelDatePicker";
 import HotelOptionDescription from "./HotelOptionDescription";
 import HotelOptionPhotos from "./HotelOptionPhotos";
 import HotelRoomCapacityText from "./HotelRoomCapacityText";
+import HotelRoomMealPlan from "./HotelRoomMealPlan";
 
 const button = "inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-sky-700 px-5 py-2 font-semibold text-white hover:bg-sky-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-600";
 const roomCapacityMessage = (ar: boolean) => ar
   ? "الغرف المختارة لا تناسب عدد الضيوف وأعمار الأطفال. أضف غرفة أو اختر نوعًا آخر."
   : "These rooms do not fit your group given the number of guests and the children's ages. Add a room or choose a different type.";
 
+type RoomQuoteSelection = NonNullable<Parameters<typeof quoteHotelStay>[3]>;
+
 function useQuote({ hotel, criteria, category, selection, attempt }: {
   hotel: HotelRecord; criteria: StayCriteria; category: NonNullable<ReturnType<typeof useVisitorPricing>["category"]>;
-  selection?: Parameters<typeof quoteHotelStay>[3]; attempt: number;
+  selection?: RoomQuoteSelection | null; attempt: number;
 }) {
-  const key = JSON.stringify([hotel.id, criteria, category, selection, attempt]);
-  const [response, setResponse] = useState<{ key: string; quote?: StayQuote; errorCode?: string }>();
+  const key = JSON.stringify([hotel.id, criteria, category, attempt]);
+  const [response, setResponse] = useState<{ key: string; selection?: RoomQuoteSelection; quote?: StayQuote; errorCode?: string }>();
   useEffect(() => {
+    if (selection === null) return;
     const controller = new AbortController();
     quoteHotelStay(hotel.id, criteria, category, selection, controller.signal).then(quote => {
       if (selection || controller.signal.aborted || !criteria.children) return quote;
@@ -41,21 +45,21 @@ function useQuote({ hotel, criteria, category, selection, attempt }: {
       return recommendHotelRooms(quote, roomIds, rooms =>
         quoteHotelStay(hotel.id, criteria, category, { rooms, addons: [] }, probeSignal));
     }).then(quote => {
-      if (!controller.signal.aborted) setResponse({ key, quote });
+      if (!controller.signal.aborted) setResponse({ key, selection, quote });
     }).catch(error => {
-      if (!controller.signal.aborted) setResponse({ key, errorCode: error instanceof HotelAvailabilityError ? error.code : undefined });
+      if (!controller.signal.aborted) setResponse({ key, selection, errorCode: error instanceof HotelAvailabilityError ? error.code : undefined });
     });
     return () => controller.abort();
   }, [hotel, criteria, category, selection, key]);
-  return response?.key === key ? response : undefined;
+  return response?.key === key && response.selection === selection ? response : undefined;
 }
 
 function QuoteError({ errorCode, ar, retry }: { errorCode?: string; ar: boolean; retry: () => void }) {
-  return <div role="alert" className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-slate-900">
+  return <div role="alert" className="mt-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
     <p>{errorCode === "ROOM_CAPACITY_EXCEEDED" ? roomCapacityMessage(ar) : errorCode === "STAY_UNAVAILABLE"
       ? (ar ? "الغرف المختارة غير متاحة طوال الإقامة. جرّب تعديل الغرف أو التواريخ." : "These rooms are not available for the full stay. Try different rooms or dates.")
       : (ar ? "تعذّر التحقق من الإقامة الآن." : "The stay could not be checked right now.")}</p>
-    <button className="mt-2 min-h-9 font-semibold text-sky-900 underline" type="button" onClick={retry}>
+    <button className="mt-2 min-h-9 font-semibold text-red-800 underline" type="button" onClick={retry}>
       {ar ? "إعادة التحقق" : "Check again"}
     </button>
   </div>;
@@ -74,18 +78,11 @@ function BookingOptions({ hotel, criteria, category }: BookingProps) {
     reload={() => setAttempt(n => n + 1)} />;
 }
 
-function ExactQuote({ hotel, criteria, category, selection }: BookingProps & {
-  selection: NonNullable<Parameters<typeof quoteHotelStay>[3]>;
-}) {
+function ExactQuote({ hotel, criteria, quote }: Pick<BookingProps, "hotel" | "criteria"> & { quote: StayQuote }) {
   const { lang } = useI18n();
   const ar = lang === "ar";
   const { formatPrice } = useVisitorPricing();
   const { setHotel, openCart, setNights } = useCart();
-  const [attempt, setAttempt] = useState(0);
-  const response = useQuote({ hotel, criteria, category, selection, attempt });
-  if (!response) return <p className="mt-5 text-slate-600" role="status">{ar ? "جاري تحديث السعر…" : "Updating the stay price…"}</p>;
-  if (!response.quote) return <QuoteError ar={ar} errorCode={response.errorCode} retry={() => setAttempt(n => n + 1)} />;
-  const quote = response.quote;
   const childFee = getStayExtraChildrenPrice(quote);
   const roomName = (id: string) => {
     const room = hotel.rooms.find(r => r.id === id);
@@ -168,7 +165,6 @@ function RoomCardHeader({ name, ar, photos, indicator, children }: {
     </div>
     <div className={`col-start-1 row-start-3 min-w-0 md:row-start-2 md:ps-7.5 ${ar ? "" : "md:col-start-2"}`}>
       {children}
-      <HotelOptionPhotos photos={photos} name={name} ar={ar} />
     </div>
   </div>;
 }
@@ -210,9 +206,17 @@ function RoomSelection({ hotel, criteria, category, initial, reload }: BookingPr
     rooms: Object.entries(roomCounts).filter(([, quantity]) => quantity > 0).map(([room_id, quantity]) => ({ room_id, quantity })),
     addons: Object.entries(addonCounts).filter(([, quantity]) => quantity > 0).map(([addon_id, quantity]) => ({ addon_id, quantity })),
   }), [roomCounts, addonCounts]);
+  const canQuote = fits && upgrades <= count;
+  const [quoteAttempt, setQuoteAttempt] = useState(0);
+  const exact = useQuote({ hotel, criteria, category, selection: canQuote ? selection : null, attempt: quoteAttempt });
 
-  return <div className="mt-6">
-    <h3 className="flex items-center gap-2 font-bold text-slate-950"><BedDouble size={19} aria-hidden />{ar ? "أنواع الغرف المتاحة" : "Available room types"}</h3>
+  return <div>
+    {exact && !exact.quote && <QuoteError ar={ar} errorCode={exact.errorCode} retry={() => setQuoteAttempt(n => n + 1)} />}
+    {allowedRooms.length === 0 && <QuoteError ar={ar} retry={reload} />}
+    {!canQuote && allowedRooms.length > 0 && <p className="mt-3 text-sm font-medium text-red-700" role="status">{count > 0
+      ? roomCapacityMessage(ar)
+      : (ar ? "اختر غرفًا تكفي عدد الضيوف." : "Select enough rooms for your group.")}</p>}
+    <h3 className="mt-6 flex items-center gap-2 font-bold text-slate-950"><BedDouble size={19} aria-hidden />{ar ? "أنواع الغرف المتاحة" : "Available room types"}</h3>
     <div className="mt-3 flex flex-col gap-3">
       {allowedRooms.map(({ room, record, childAgeSlots }) => {
         const name = ar ? record.nameAr || record.nameEn : record.nameEn || record.nameAr;
@@ -247,6 +251,7 @@ function RoomSelection({ hotel, criteria, category, initial, reload }: BookingPr
           }>
             {description && <HotelOptionDescription description={description} ar={ar} />}
             <HotelRoomCapacityText details={capacityDetails} />
+            <HotelRoomMealPlan mealPlan={hotel.mealPlan} lang={lang} roomName={name} photos={record.photos} />
           </RoomCardHeader>
           <div className={`mt-3 flex flex-wrap items-end justify-between gap-x-3 gap-y-2 border-t pt-3 sm:items-center sm:gap-x-4 ${selected ? "border-[#0EA5E9]/20" : "border-[#e2e8f0]"}`}>
             <div className="flex items-center gap-2 sm:gap-3">
@@ -265,7 +270,6 @@ function RoomSelection({ hotel, criteria, category, initial, reload }: BookingPr
         </div>;
       })}
     </div>
-    {allowedRooms.length === 0 && <QuoteError ar={ar} retry={reload} />}
     {availableAddons.length > 0 && count > 0 && <fieldset className="mt-5">
       <legend className="font-bold text-slate-950"><span className="inline-flex items-center gap-2"><Sparkles size={19} aria-hidden />{ar ? "ترقيات الغرف (اختياري)" : "Room upgrades (optional)"}</span></legend>
       <p className="mt-2 text-xs leading-relaxed text-[#64748b]" aria-live="polite">
@@ -288,6 +292,7 @@ function RoomSelection({ hotel, criteria, category, initial, reload }: BookingPr
             </span>
           }>
             {description && <HotelOptionDescription description={description} ar={ar} />}
+            <HotelOptionPhotos photos={addon.photos} name={name} ar={ar} />
           </RoomCardHeader>
           <div className="mt-3 flex flex-wrap items-end justify-between gap-x-3 gap-y-2 border-t border-[#e2e8f0] pt-3 sm:items-center sm:gap-x-4">
             <div className="flex items-center gap-2 sm:gap-3">
@@ -306,11 +311,8 @@ function RoomSelection({ hotel, criteria, category, initial, reload }: BookingPr
         </div>;
       })}
     </fieldset>}
-    {fits && upgrades <= count
-      ? <ExactQuote key={JSON.stringify(selection)} hotel={hotel} criteria={criteria} category={category} selection={selection} />
-      : allowedRooms.length > 0 && <p className="mt-4 text-sm text-slate-700" role="status">{count > 0
-        ? roomCapacityMessage(ar)
-        : (ar ? "اختر غرفًا تكفي عدد الضيوف." : "Select enough rooms for your group.")}</p>}
+    {canQuote && !exact && <p className="mt-5 text-slate-600" role="status">{ar ? "جاري تحديث السعر…" : "Updating the stay price…"}</p>}
+    {exact?.quote && <ExactQuote hotel={hotel} criteria={criteria} quote={exact.quote} />}
   </div>;
 }
 

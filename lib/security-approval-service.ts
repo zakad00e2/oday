@@ -1,262 +1,192 @@
-// ── Security Approval Service ────────────────────────────────────────────────
+import { AIRLINES, NATIONALITY_OPTIONS } from "./airport-config";
+import { broadcastUnauthorizedSession, createAuthorizedHeaders } from "./auth-service";
 
 export const SECURITY_APPROVAL_API_BASE =
   process.env.NEXT_PUBLIC_SECURITY_APPROVAL_API_BASE ??
   "https://oday-tourisim-production.up.railway.app/security-approval";
 
-// ── ID mapping helpers ───────────────────────────────────────────────────────
-// Frontend uses lowercase kebab-case (e.g. "libyan", "saint-kitts-dominica-group")
-// API uses UPPER_SNAKE_CASE (e.g. "LIBYAN", "SAINT_KITTS_AND_NEVIS")
-
-const FRONTEND_TO_API_KEY_ALIASES: Record<string, string> = {
-  "iraqi-document": "IRAQ_DOCUMENT",
-  "saint-kitts-dominica-group": "SAINT_KITTS_AND_NEVIS",
-  qatar: "QATAR_AIRWAYS",
-  turkish: "TURKISH_AIRLINES",
-  oman: "OMAN_AIR",
-};
-
-const API_TO_FRONTEND_KEY_ALIASES: Record<string, string> = Object.fromEntries(
-  Object.entries(FRONTEND_TO_API_KEY_ALIASES).map(([frontendKey, apiKey]) => [
-    apiKey,
-    frontendKey,
-  ]),
+const apiKeyAliases = new Map([
+  ["iraqi-document", "IRAQ_DOCUMENT"],
+  ["saint-kitts-dominica-group", "SAINT_KITTS_AND_NEVIS"],
+  ["qatar", "QATAR_AIRWAYS"],
+  ["turkish", "TURKISH_AIRLINES"],
+  ["oman", "OMAN_AIR"],
+]);
+const frontendKeyAliases = new Map(
+  Array.from(apiKeyAliases, ([key, apiKey]) => [apiKey, key]),
 );
 
-export function toApiKey(id: string): string {
-  return FRONTEND_TO_API_KEY_ALIASES[id] ?? id.toUpperCase().replace(/-/g, "_");
+function toApiKey(key: string): string {
+  return apiKeyAliases.get(key) ?? key.toUpperCase().replace(/-/g, "_");
 }
 
-export function fromApiKey(key: string): string {
-  return API_TO_FRONTEND_KEY_ALIASES[key] ?? key.toLowerCase().replace(/_/g, "-");
+function fromApiKey(key: string): string {
+  return frontendKeyAliases.get(key) ?? key.toLowerCase().replace(/_/g, "-");
 }
 
-// ── API response types ───────────────────────────────────────────────────────
+export function normalizeApprovalKey(value: string): string {
+  const slug = value.normalize("NFKD").replace(/\p{M}/gu, "")
+    .toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  return fromApiKey(toApiKey(slug));
+}
 
-export interface ApiNationalityPricing {
+export type ApprovalCatalogKind = "nationality" | "airline";
+
+export interface ApprovalCatalogEntry {
+  id: string | null;
+  key: string;
+  labelAr: string;
+  labelEn: string;
+  prices: number[];
+}
+
+export interface ApprovalCatalog {
+  managed: boolean;
+  entries: ApprovalCatalogEntry[];
+}
+
+type ApiPrice = string | number;
+
+type ApiRecord = {
   id: string;
-  nationality: string;
-  price_24h: string;
-  price_72h: string;
-  is_deleted: boolean;
-  created_at: string;
-  updated_at: string;
-}
+  name_ar?: string;
+  name_en?: string;
+  is_deleted?: boolean;
+} & (
+  | { nationality: string; price_24h: ApiPrice; price_72h: ApiPrice }
+  | { airline: string; price: ApiPrice }
+);
 
-export interface ApiAirlinePricing {
-  id: string;
-  airline: string;
-  price: string;
-  is_deleted: boolean;
-  created_at: string;
-  updated_at: string;
-}
+const pricingPaths = {
+  nationality: "/nationality-pricing",
+  airline: "/airline-pricing",
+};
 
-// ── App record types ─────────────────────────────────────────────────────────
-
-export interface NationalityPricingRecord {
-  id: string;
-  nationalityKey: string;
-  price24h: number;
-  price72h: number;
-}
-
-export interface AirlinePricingRecord {
-  id: string;
-  airlineKey: string;
-  price: number;
-}
-
-// ── Mutation input types ─────────────────────────────────────────────────────
-
-export interface NationalityPricingInput {
-  nationality: string;
-  price24h: number;
-  price72h: number;
-}
-
-export interface AirlinePricingInput {
-  airline: string;
-  price: number;
-}
-
-// ── Helpers ──────────────────────────────────────────────────────────────────
-
-function mapNationalityRecord(api: ApiNationalityPricing): NationalityPricingRecord {
-  return {
-    id: api.id,
-    nationalityKey: fromApiKey(api.nationality),
-    price24h: parseFloat(api.price_24h) || 0,
-    price72h: parseFloat(api.price_72h) || 0,
-  };
-}
-
-function mapAirlineRecord(api: ApiAirlinePricing): AirlinePricingRecord {
-  return {
-    id: api.id,
-    airlineKey: fromApiKey(api.airline),
-    price: parseFloat(api.price) || 0,
-  };
-}
-
-// ── Error class ──────────────────────────────────────────────────────────────
+const legacyEntries: Record<ApprovalCatalogKind, ApprovalCatalogEntry[]> = {
+  nationality: NATIONALITY_OPTIONS.map(({ id: key, labelAr, labelEn, price24, price72 }) => ({
+    id: null, key, labelAr, labelEn, prices: [price24, price72],
+  })),
+  airline: AIRLINES.map(({ id: key, labelAr, labelEn }) => ({
+    id: null, key, labelAr, labelEn, prices: [0],
+  })),
+};
 
 export class SecurityApprovalServiceError extends Error {
-  status: number;
-
-  constructor(message: string, status = 500) {
+  constructor(message: string, public status: number) {
     super(message);
     this.name = "SecurityApprovalServiceError";
-    this.status = status;
   }
 }
 
-// ── HTTP helpers ─────────────────────────────────────────────────────────────
-
-async function parseResponse(response: Response) {
-  const contentType = response.headers.get("content-type") ?? "";
-  if (contentType.includes("application/json")) {
-    return response.json();
-  }
-  return response.text();
+function sortCatalogEntries(entries: ApprovalCatalogEntry[]): ApprovalCatalogEntry[] {
+  // Keep the free-text "other" option last regardless of creation order.
+  return entries.sort((a, b) => Number(a.key === "other") - Number(b.key === "other"));
 }
 
-async function requestJson<T>(path = "", init?: RequestInit): Promise<T> {
-  const headers = createAuthorizedHeaders(init?.headers);
-  if (!headers.has("Content-Type") && init?.method !== "GET") {
-    headers.set("Content-Type", "application/json");
+function mapRecord(record: ApiRecord, managed: boolean): ApprovalCatalogEntry {
+  const key = fromApiKey("nationality" in record ? record.nationality : record.airline);
+  const prices = ("nationality" in record ? [record.price_24h, record.price_72h] : [record.price])
+    .map((price) => String(price ?? "").trim() ? Number(price) : NaN);
+  const labelAr = record.name_ar?.trim();
+  const labelEn = record.name_en?.trim();
+
+  if (managed && (!record.id || !key || !labelAr || !labelEn ||
+    prices.some((price) => !Number.isFinite(price) || price < 0))) {
+    throw new Error("Invalid security approval catalog record");
   }
 
-  const response = await fetch(`${SECURITY_APPROVAL_API_BASE}${path}`, {
+  return {
+    id: record.id,
+    key,
+    labelAr: labelAr || key,
+    labelEn: labelEn || key,
+    prices: managed ? prices : prices.map((price) => Number.isFinite(price) ? price : 0),
+  };
+}
+
+async function requestJson<T>(path: string, init: RequestInit, admin: boolean): Promise<T> {
+  const headers = admin ? createAuthorizedHeaders() : new Headers();
+  if (init.body) headers.set("Content-Type", "application/json");
+
+  const response = await fetch(SECURITY_APPROVAL_API_BASE + path, {
     ...init,
     headers,
     cache: "no-store",
   });
 
-  const payload = await parseResponse(response);
-
-  if (
-    (response.status === 401 || response.status === 403) &&
-    headers.has("Authorization")
-  ) {
+  if (response.status === 401 && headers.has("Authorization")) {
     broadcastUnauthorizedSession();
   }
 
-  if (!response.ok) {
-    const message =
-      typeof payload === "object" &&
-      payload !== null &&
-      "message" in payload &&
-      typeof payload.message === "string"
-        ? payload.message
-        : `Request failed with status ${response.status}`;
+  const body = await response.text();
+  const isJson = response.headers.get("content-type")?.includes("json");
+  if (response.ok) return (body && isJson ? JSON.parse(body) : body || undefined) as T;
 
-    throw new SecurityApprovalServiceError(message, response.status);
+  let message = "تعذّر إكمال الطلب (" + response.status + ")";
+  if (body && isJson) {
+    const detail = JSON.parse(body)?.message;
+    if (typeof detail === "string" && detail) message = detail;
+    if (Array.isArray(detail) && detail.every((item) => typeof item === "string")) {
+      message = detail.join("، ") || message;
+    }
+  }
+  throw new SecurityApprovalServiceError(message, response.status);
+}
+
+export async function listApprovalCatalog(
+  kind: ApprovalCatalogKind,
+  { signal, admin = false }: { signal?: AbortSignal; admin?: boolean } = {},
+): Promise<ApprovalCatalog> {
+  const payload = await requestJson<ApiRecord[] | { data: ApiRecord[] }>(
+    pricingPaths[kind] + "?view=catalog", { method: "GET", signal }, admin,
+  );
+
+  if (!Array.isArray(payload)) {
+    if (!Array.isArray(payload?.data)) throw new Error("Invalid security approval catalog");
+    return {
+      managed: true,
+      entries: sortCatalogEntries(
+        payload.data.filter((record) => !record.is_deleted).map((record) => mapRecord(record, true)),
+      ),
+    };
   }
 
-  return payload as T;
+  const entries = new Map(legacyEntries[kind].map((entry) => [entry.key, entry]));
+  for (const record of payload) {
+    if (record.is_deleted) continue;
+    const entry = mapRecord(record, false);
+    if (kind === "airline" && entry.key === "egyptair") continue;
+    const legacy = entries.get(entry.key);
+    entries.set(entry.key, legacy ? { ...legacy, id: entry.id, prices: entry.prices } : entry);
+  }
+  return { managed: false, entries: sortCatalogEntries(Array.from(entries.values())) };
 }
 
-// ── Nationality Pricing CRUD ─────────────────────────────────────────────────
+export async function saveApprovalCatalogEntry(
+  kind: ApprovalCatalogKind,
+  entry: ApprovalCatalogEntry,
+  managed: boolean,
+): Promise<ApprovalCatalogEntry> {
+  const body: Record<string, string> = kind === "nationality"
+    ? { price_24h: String(entry.prices[0]), price_72h: String(entry.prices[1]) }
+    : { price: String(entry.prices[0]) };
 
-export async function listNationalityPricing(
-  signal?: AbortSignal,
-): Promise<NationalityPricingRecord[]> {
-  const payload = await requestJson<ApiNationalityPricing[]>(
-    "/nationality-pricing",
-    { method: "GET", signal },
-  );
-  return payload.filter((r) => !r.is_deleted).map(mapNationalityRecord);
+  if (!entry.id) body[kind] = toApiKey(entry.key);
+  if (managed) {
+    body.name_ar = entry.labelAr;
+    body.name_en = entry.labelEn;
+  }
+
+  const path = pricingPaths[kind] + (entry.id ? "/" + encodeURIComponent(entry.id) : "");
+  const record = await requestJson<ApiRecord>(path, {
+    method: entry.id ? "PATCH" : "POST",
+    body: JSON.stringify(body),
+  }, true);
+
+  const saved = mapRecord(record, managed);
+  return managed ? saved : { ...saved, labelAr: entry.labelAr, labelEn: entry.labelEn };
 }
 
-export async function createNationalityPricing(
-  input: NationalityPricingInput,
-): Promise<NationalityPricingRecord> {
-  const payload = await requestJson<ApiNationalityPricing>(
-    "/nationality-pricing",
-    {
-      method: "POST",
-      body: JSON.stringify({
-        nationality: input.nationality,
-        price_24h: String(input.price24h),
-        price_72h: String(input.price72h),
-      }),
-    },
-  );
-  return mapNationalityRecord(payload);
+export async function deleteApprovalCatalogEntry(kind: ApprovalCatalogKind, id: string): Promise<void> {
+  await requestJson(pricingPaths[kind] + "/" + encodeURIComponent(id), { method: "DELETE" }, true);
 }
-
-export async function updateNationalityPricing(
-  id: string,
-  input: Partial<NationalityPricingInput>,
-): Promise<NationalityPricingRecord> {
-  const body: Record<string, string> = {};
-  if (input.price24h !== undefined) body.price_24h = String(input.price24h);
-  if (input.price72h !== undefined) body.price_72h = String(input.price72h);
-
-  const payload = await requestJson<ApiNationalityPricing>(
-    `/nationality-pricing/${id}`,
-    {
-      method: "PATCH",
-      body: JSON.stringify(body),
-    },
-  );
-  return mapNationalityRecord(payload);
-}
-
-export async function deleteNationalityPricing(id: string): Promise<void> {
-  await requestJson<unknown>(`/nationality-pricing/${id}`, {
-    method: "DELETE",
-  });
-}
-
-// ── Airline Pricing CRUD ─────────────────────────────────────────────────────
-
-export async function listAirlinePricing(
-  signal?: AbortSignal,
-): Promise<AirlinePricingRecord[]> {
-  const payload = await requestJson<ApiAirlinePricing[]>("/airline-pricing", {
-    method: "GET",
-    signal,
-  });
-  return payload.filter((r) => !r.is_deleted).map(mapAirlineRecord);
-}
-
-export async function createAirlinePricing(
-  input: AirlinePricingInput,
-): Promise<AirlinePricingRecord> {
-  const payload = await requestJson<ApiAirlinePricing>("/airline-pricing", {
-    method: "POST",
-    body: JSON.stringify({
-      airline: input.airline,
-      price: String(input.price),
-    }),
-  });
-  return mapAirlineRecord(payload);
-}
-
-export async function updateAirlinePricing(
-  id: string,
-  input: Partial<AirlinePricingInput>,
-): Promise<AirlinePricingRecord> {
-  const body: Record<string, string> = {};
-  if (input.airline !== undefined) body.airline = input.airline;
-  if (input.price !== undefined) body.price = String(input.price);
-
-  const payload = await requestJson<ApiAirlinePricing>(
-    `/airline-pricing/${id}`,
-    {
-      method: "PATCH",
-      body: JSON.stringify(body),
-    },
-  );
-  return mapAirlineRecord(payload);
-}
-
-export async function deleteAirlinePricing(id: string): Promise<void> {
-  await requestJson<unknown>(`/airline-pricing/${id}`, { method: "DELETE" });
-}
-import {
-  broadcastUnauthorizedSession,
-  createAuthorizedHeaders,
-} from "./auth-service";

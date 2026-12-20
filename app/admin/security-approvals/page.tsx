@@ -1,608 +1,315 @@
-﻿"use client";
+"use client";
 
-import { useEffect, useState, useCallback } from "react";
-import { NATIONALITY_OPTIONS, AIRLINES } from "@/lib/airport-config";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Globe, Pencil, Plane, Plus, Trash2, X } from "lucide-react";
+import { formatPriceCode } from "@/lib/currency";
 import {
-  listNationalityPricing,
-  listAirlinePricing,
-  createNationalityPricing,
-  updateNationalityPricing,
-  createAirlinePricing,
-  updateAirlinePricing,
-  toApiKey,
-  type NationalityPricingRecord,
-  type AirlinePricingRecord,
+  deleteApprovalCatalogEntry,
+  listApprovalCatalog,
+  normalizeApprovalKey,
+  saveApprovalCatalogEntry,
   SecurityApprovalServiceError,
+  type ApprovalCatalog,
+  type ApprovalCatalogEntry,
+  type ApprovalCatalogKind,
 } from "@/lib/security-approval-service";
 
-// â”€â”€ Types â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-
-interface NationalityRow {
-  frontendId: string;
-  labelAr: string;
-  labelEn: string;
-  record: NationalityPricingRecord | null;
-  draft24: string;
-  draft72: string;
-  saving: boolean;
-  saved: boolean;
-  error: string | null;
-}
-
-interface AirlineRow {
-  frontendId: string;
-  labelAr: string;
-  labelEn: string;
-  record: AirlinePricingRecord | null;
-  draftPrice: string;
-  saving: boolean;
-  saved: boolean;
-  error: string | null;
-}
-
-const KNOWN_NATIONALITY_BACKEND_FAILURES: Record<string, string> = {
-  "iraqi-document":
-    "فشل الحفظ من الباك إند لهذه الجنسية. المفتاح المرسل صحيح، لكن خدمة Railway ترجع خطأ داخليًا عند إنشاء وثيقة عراق.",
-  "saint-kitts-dominica-group":
-    "فشل الحفظ من الباك إند لهذه الجنسية. المفتاح المرسل صحيح، لكن خدمة Railway ترجع خطأ داخليًا عند إنشاء سانت كيتس ونيفيس.",
+const catalogLabels = {
+  nationality: {
+    title: "الجنسيات",
+    single: "جنسية",
+    prices: ["سعر 24 ساعة ($)", "سعر 72 ساعة ($)"],
+    icon: Globe,
+  },
+  airline: {
+    title: "شركات الطيران",
+    single: "شركة طيران",
+    prices: ["الرسوم الإضافية ($)"],
+    icon: Plane,
+  },
 };
 
-// â”€â”€ Skeleton â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+const button = "inline-flex min-h-10 items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50";
+const primary = button + " bg-[#111] text-white hover:bg-[#333]";
+const secondary = button + " border border-slate-200 bg-white text-slate-700 hover:bg-slate-50";
+const input = "w-full min-w-0 rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-slate-900";
 
-function RowSkeleton({ cols }: { cols: number }) {
-  return (
-    <div className="p-4 flex gap-3 items-center animate-pulse">
-      <div className="flex-1 h-4 bg-[#F3F4F6] rounded-lg" />
-      {Array.from({ length: cols }).map((_, i) => (
-        <div key={i} className="w-28 h-9 bg-[#F3F4F6] rounded-xl" />
-      ))}
-      <div className="w-20 h-9 bg-[#F3F4F6] rounded-xl" />
-    </div>
-  );
-}
+type CatalogAction =
+  | { type: "add" }
+  | { type: "edit" | "delete"; entry: ApprovalCatalogEntry };
 
-// â”€â”€ Feedback badge â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-
-function SavedBadge() {
-  return (
-    <span className="flex items-center gap-1 text-xs font-semibold text-green-600">
-      <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24">
-        <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 12.75l6 6 9-13.5" />
-      </svg>
-      حُفظ
-    </span>
-  );
-}
-
-function normalizePriceValue(value: string): string {
-  const trimmed = value.trim();
-  if (!trimmed) return "";
-  const num = Number(trimmed);
-  return Number.isFinite(num) ? String(num) : trimmed;
-}
-
-function isNationalityDirty(row: NationalityRow): boolean {
-  const initial24 = row.record ? String(row.record.price24h) : "";
-  const initial72 = row.record ? String(row.record.price72h) : "";
-  return (
-    normalizePriceValue(row.draft24) !== initial24 ||
-    normalizePriceValue(row.draft72) !== initial72
-  );
-}
-
-function isAirlineDirty(row: AirlineRow): boolean {
-  const initialPrice = row.record ? String(row.record.price) : "";
-  return normalizePriceValue(row.draftPrice) !== initialPrice;
-}
-
-function SaveButton({
-  saving,
-  saved,
-  dirty,
-  onClick,
-}: {
-  saving: boolean;
-  saved: boolean;
-  dirty: boolean;
-  onClick: () => void;
+function CatalogDialog({ kind, catalog, action, onClose, onComplete }: {
+  kind: ApprovalCatalogKind;
+  catalog: ApprovalCatalog;
+  action: CatalogAction;
+  onClose: () => void;
+  onComplete: (entry: ApprovalCatalogEntry) => void;
 }) {
-  const disabled = saving || !dirty;
-  const className = saving
-    ? "bg-[#F3F4F6] text-[#9CA3AF] cursor-not-allowed"
-    : saved && !dirty
-      ? "bg-[#10B981] text-white cursor-not-allowed"
-      : !dirty
-        ? "bg-[#F3F4F6] text-[#9CA3AF] cursor-not-allowed"
-        : "bg-[#111] text-white hover:bg-[#2A2A2A]";
+  const { single, prices: priceLabels } = catalogLabels[kind];
+  const entry = action.type === "add" ? null : action.entry;
+  const removing = action.type === "delete";
+  const [labelAr, setLabelAr] = useState(entry?.labelAr ?? "");
+  const [labelEn, setLabelEn] = useState(entry?.labelEn ?? "");
+  const [customKey, setCustomKey] = useState("");
+  const [prices, setPrices] = useState(priceLabels.map((_, index) => String(entry?.prices[index] ?? "")));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const dialog = useRef<HTMLDialogElement>(null);
+  const submitting = useRef(false);
+  const defaultKey = normalizeApprovalKey(labelEn);
+  const title = action.type === "add" ? "إضافة " + single
+    : removing ? "حذف " + single : catalog.managed ? "تعديل " + single : "تعديل السعر";
+
+  useEffect(() => { dialog.current?.showModal(); }, []);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (submitting.current) return;
+
+    const arabic = labelAr.trim();
+    const english = labelEn.trim();
+    const key = entry?.key ?? (customKey.trim() ? normalizeApprovalKey(customKey) : defaultKey);
+    const amounts = prices.map((value) => value.trim() === "" ? NaN : Number(value));
+
+    if (!removing) {
+      if (catalog.managed && (!arabic || !english)) {
+        setError("أدخل الاسم بالعربية والإنجليزية.");
+        return;
+      }
+      if (!entry && (!key || (customKey.trim() && !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(customKey.trim())))) {
+        setError("أدخل رمزًا بالأحرف الإنجليزية الصغيرة أو الأرقام، وافصل الكلمات بشرطة.");
+        return;
+      }
+      if (!entry && catalog.entries.some((item) => item.key === key)) {
+        setError("هذا الرمز مستخدم بالفعل. اختر رمزًا آخر.");
+        return;
+      }
+      if (amounts.some((value) => !Number.isFinite(value) || value < 0)) {
+        setError("أدخل قيمة رقمية غير سالبة لكل سعر.");
+        return;
+      }
+    }
+
+    submitting.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      if (removing && entry?.id) {
+        await deleteApprovalCatalogEntry(kind, entry.id);
+        onComplete(entry);
+      } else {
+        const saved = await saveApprovalCatalogEntry(kind, {
+          id: entry?.id ?? null,
+          key,
+          labelAr: arabic,
+          labelEn: english,
+          prices: amounts,
+        }, catalog.managed);
+        onComplete(saved);
+      }
+    } catch (cause) {
+      setError(cause instanceof SecurityApprovalServiceError
+        ? cause.message
+        : removing ? "تعذّر حذف السجل. أعد المحاولة." : "تعذّر حفظ السجل. أعد المحاولة.");
+    } finally {
+      submitting.current = false;
+      setBusy(false);
+    }
+  }
 
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      className={`px-4 py-2 rounded-xl text-sm font-semibold transition-all flex items-center gap-2 ${className}`}
+    <dialog
+      ref={dialog}
+      dir="rtl"
+      aria-labelledby="catalog-dialog-title"
+      onCancel={(event) => { event.preventDefault(); if (!submitting.current) onClose(); }}
+      className="m-auto max-h-[90dvh] w-[calc(100%-2rem)] max-w-lg overflow-auto rounded-2xl bg-white text-slate-900 shadow-xl backdrop:bg-slate-950/50"
     >
-      {saving ? (
-        <>
-          <span className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-          جاري الحفظ...
-        </>
-      ) : (
-        <>
-          حفظ
-          {saved && !dirty && (
-            <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 12.75l6 6 9-13.5" />
-            </svg>
+      <div className="flex items-center justify-between gap-4 border-b border-slate-100 px-5 py-4 sm:px-6">
+        <h2 id="catalog-dialog-title" className="text-lg font-bold">{title}</h2>
+        <button type="button" onClick={onClose} disabled={busy} className={secondary} aria-label="إغلاق">
+          <X size={17} aria-hidden="true" />
+        </button>
+      </div>
+      <form onSubmit={submit}>
+        <fieldset disabled={busy} className="grid min-w-0 gap-4 px-5 py-5 sm:px-6">
+          {removing ? (
+            <p className="text-sm leading-7 text-slate-700">
+              سيختفي <strong><bdi>{entry?.labelAr}</bdi></strong> من نموذج الموافقات الأمنية بعد الحذف.
+            </p>
+          ) : (
+            <>
+              {catalog.managed ? (
+                <>
+                  <label className="grid gap-1.5 text-sm font-semibold">
+                    الاسم بالعربية
+                    <input required dir="rtl" value={labelAr} onChange={(event) => setLabelAr(event.target.value)} className={input} />
+                  </label>
+                  <label className="grid gap-1.5 text-sm font-semibold">
+                    الاسم بالإنجليزية
+                    <input required dir="ltr" lang="en" value={labelEn} onChange={(event) => setLabelEn(event.target.value)} className={input} />
+                  </label>
+                </>
+              ) : (
+                <p className="font-semibold"><bdi>{entry?.labelAr}</bdi></p>
+              )}
+              {action.type === "add" && (
+                <label className="grid gap-1.5 text-sm font-semibold">
+                  الرمز (اختياري)
+                  <input dir="ltr" value={customKey} placeholder={defaultKey || "example-key"} autoComplete="off"
+                    onChange={(event) => setCustomKey(event.target.value)} className={input} />
+                  <span className="text-xs font-normal text-slate-500">يُشتق من الاسم الإنجليزي عند تركه فارغًا، ويظل ثابتًا بعد الإضافة.</span>
+                </label>
+              )}
+              <div className={priceLabels.length === 2 ? "grid grid-cols-2 gap-3" : "grid gap-3"}>
+                {priceLabels.map((label, index) => (
+                  <label key={label} className="grid gap-1.5 text-sm font-semibold">
+                    {label}
+                    <input required type="number" min="0" step="any" dir="ltr" value={prices[index]}
+                      onChange={(event) => setPrices(prices.map((value, position) => index === position ? event.target.value : value))}
+                      className={input} />
+                  </label>
+                ))}
+              </div>
+            </>
           )}
-        </>
-      )}
-    </button>
+          {error && <p role="alert" dir="auto" className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+        </fieldset>
+        <div className="flex justify-end gap-2 border-t border-slate-100 px-5 py-4 sm:px-6">
+          <button type="button" onClick={onClose} disabled={busy} className={secondary}>إلغاء</button>
+          <button type="submit" disabled={busy}
+            className={removing ? button + " bg-red-700 text-white hover:bg-red-800" : primary}>
+            {removing ? (busy ? "جارٍ الحذف…" : "تأكيد الحذف") : (busy ? "جارٍ الحفظ…" : "حفظ")}
+          </button>
+        </div>
+      </form>
+    </dialog>
   );
 }
-// â”€â”€ Main Component â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
-export default function SecurityApprovalsPage() {
-  const [natRows, setNatRows] = useState<NationalityRow[]>([]);
-  const [airRows, setAirRows] = useState<AirlineRow[]>([]);
-
-  const [natLoading, setNatLoading] = useState(true);
-  const [airLoading, setAirLoading] = useState(true);
-  const [natLoadError, setNatLoadError] = useState<string | null>(null);
-  const [airLoadError, setAirLoadError] = useState<string | null>(null);
-
-  // â”€â”€ Load functions â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-
-  const loadNationalities = useCallback(async (signal?: AbortSignal) => {
-    setNatLoading(true);
-    setNatLoadError(null);
-    try {
-      const records = await listNationalityPricing(signal);
-      const recordMap = new Map(records.map((r) => [r.nationalityKey, r]));
-
-      setNatRows(
-        NATIONALITY_OPTIONS.map((opt) => {
-          const record = recordMap.get(opt.id) ?? null;
-          return {
-            frontendId: opt.id,
-            labelAr: opt.labelAr,
-            labelEn: opt.labelEn,
-            record,
-            draft24: record ? String(record.price24h) : "",
-            draft72: record ? String(record.price72h) : "",
-            saving: false,
-            saved: false,
-            error: null,
-          };
-        }),
-      );
-    } catch (err) {
-      if (err instanceof Error && err.name === "AbortError") return;
-      setNatLoadError(
-        err instanceof SecurityApprovalServiceError
-          ? err.message
-          : "فشل تحميل أسعار الجنسيات",
-      );
-    } finally {
-      setNatLoading(false);
-    }
-  }, []);
-
-  const loadAirlines = useCallback(async (signal?: AbortSignal) => {
-    setAirLoading(true);
-    setAirLoadError(null);
-    try {
-      const records = await listAirlinePricing(signal);
-      const recordMap = new Map(records.map((r) => [r.airlineKey, r]));
-
-      // Build rows from the known AIRLINES list first (excluding EgyptAir which has no extra fee)
-      const knownAirlines = AIRLINES.filter((a) => !a.isEgyptAir);
-      const knownIds = new Set<string>(knownAirlines.map((a) => a.id));
-
-      const knownRows: AirlineRow[] = knownAirlines.map((a) => {
-        const record = recordMap.get(a.id) ?? null;
-        return {
-          frontendId: a.id,
-          labelAr: a.labelAr,
-          labelEn: a.labelEn,
-          record,
-          draftPrice: record ? String(record.price) : "",
-          saving: false,
-          saved: false,
-          error: null,
-        };
-      });
-
-      // Append any extra airlines from the API that aren't in our known list
-      const extraRows: AirlineRow[] = records
-        .filter((r) => !knownIds.has(r.airlineKey))
-        .map((r) => ({
-          frontendId: r.airlineKey,
-          labelAr: r.airlineKey,
-          labelEn: r.airlineKey,
-          record: r,
-          draftPrice: String(r.price),
-          saving: false,
-          saved: false,
-          error: null,
-        }));
-
-      setAirRows([...knownRows, ...extraRows]);
-    } catch (err) {
-      if (err instanceof Error && err.name === "AbortError") return;
-      setAirLoadError(
-        err instanceof SecurityApprovalServiceError
-          ? err.message
-          : "فشل تحميل أسعار شركات الطيران",
-      );
-    } finally {
-      setAirLoading(false);
-    }
-  }, []);
+function CatalogSection({ kind }: { kind: ApprovalCatalogKind }) {
+  const { title, single, prices, icon: Icon } = catalogLabels[kind];
+  const [catalog, setCatalog] = useState<ApprovalCatalog | null>(null);
+  const [loadError, setLoadError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const [action, setAction] = useState<CatalogAction | null>(null);
+  const [notice, setNotice] = useState("");
 
   useEffect(() => {
     const controller = new AbortController();
-    void loadNationalities(controller.signal);
-    void loadAirlines(controller.signal);
+    void listApprovalCatalog(kind, { signal: controller.signal, admin: true }).then((data) => {
+      if (!controller.signal.aborted) setCatalog(data);
+    }).catch((cause) => {
+      if (!controller.signal.aborted) {
+        setLoadError(cause instanceof SecurityApprovalServiceError ? cause.message : "تعذّر تحميل القائمة.");
+      }
+    });
     return () => controller.abort();
-  }, [loadNationalities, loadAirlines]);
+  }, [kind, attempt]);
 
-  // â”€â”€ Validation helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  function complete(entry: ApprovalCatalogEntry) {
+    if (!catalog || !action) return;
 
-  function validatePrice(value: string): string | null {
-    if (value.trim() === "") return "السعر مطلوب";
-    const num = parseFloat(value);
-    if (isNaN(num) || num < 0) return "أدخل رقمًا صحيحًا غير سالب";
-    return null;
-  }
-
-  // â”€â”€ Nationality handlers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-
-  function updateNatDraft(id: string, field: "24" | "72", value: string) {
-    setNatRows((prev) =>
-      prev.map((row) =>
-        row.frontendId === id
-          ? {
-              ...row,
-              draft24: field === "24" ? value : row.draft24,
-              draft72: field === "72" ? value : row.draft72,
-              saved: false,
-              error: null,
-            }
-          : row,
-      ),
-    );
-  }
-
-  async function saveNationality(id: string) {
-    const row = natRows.find((r) => r.frontendId === id);
-    if (!row) return;
-
-    const err24 = validatePrice(row.draft24);
-    const err72 = validatePrice(row.draft72);
-    if (err24 || err72) {
-      setNatRows((prev) =>
-        prev.map((r) =>
-          r.frontendId === id
-            ? { ...r, error: err24 ?? err72 ?? null }
-            : r,
-        ),
-      );
-      return;
+    let entries: ApprovalCatalogEntry[];
+    if (action.type === "delete") {
+      entries = catalog.entries.filter((item) => item.id !== entry.id);
+    } else if (action.type === "add") {
+      entries = [entry, ...catalog.entries];
+    } else {
+      entries = catalog.entries.map((item) => item.key === action.entry.key ? entry : item);
     }
 
-    setNatRows((prev) =>
-      prev.map((r) =>
-        r.frontendId === id ? { ...r, saving: true, error: null } : r,
-      ),
-    );
-
-    try {
-      const price24h = parseFloat(row.draft24);
-      const price72h = parseFloat(row.draft72);
-
-      let updated: NationalityPricingRecord;
-      if (row.record) {
-        updated = await updateNationalityPricing(row.record.id, {
-          price24h,
-          price72h,
-        });
-      } else {
-        updated = await createNationalityPricing({
-          nationality: toApiKey(row.frontendId),
-          price24h,
-          price72h,
-        });
-      }
-
-      setNatRows((prev) =>
-        prev.map((r) =>
-          r.frontendId === id
-            ? {
-                ...r,
-                record: updated,
-                draft24: String(updated.price24h),
-                draft72: String(updated.price72h),
-                saving: false,
-                saved: true,
-                error: null,
-              }
-            : r,
-        ),
-      );
-    } catch (err) {
-      const backendHint =
-        !row.record &&
-        err instanceof SecurityApprovalServiceError &&
-        err.status >= 500
-          ? KNOWN_NATIONALITY_BACKEND_FAILURES[row.frontendId]
-          : null;
-      const msg =
-        err instanceof SecurityApprovalServiceError
-          ? err.message
-          : "فشل الحفظ، حاول مجدداً";
-      setNatRows((prev) =>
-        prev.map((r) =>
-          r.frontendId === id
-            ? { ...r, saving: false, error: backendHint ?? msg }
-            : r,
-        ),
-      );
-    }
-  }
-
-  // â”€â”€ Airline handlers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-
-  function updateAirDraft(id: string, value: string) {
-    setAirRows((prev) =>
-      prev.map((row) =>
-        row.frontendId === id
-          ? { ...row, draftPrice: value, saved: false, error: null }
-          : row,
-      ),
-    );
-  }
-
-  async function saveAirline(id: string) {
-    const row = airRows.find((r) => r.frontendId === id);
-    if (!row) return;
-
-    const priceErr = validatePrice(row.draftPrice);
-    if (priceErr) {
-      setAirRows((prev) =>
-        prev.map((r) =>
-          r.frontendId === id ? { ...r, error: priceErr } : r,
-        ),
-      );
-      return;
-    }
-
-    setAirRows((prev) =>
-      prev.map((r) =>
-        r.frontendId === id ? { ...r, saving: true, error: null } : r,
-      ),
-    );
-
-    try {
-      const price = parseFloat(row.draftPrice);
-
-      let updated: AirlinePricingRecord;
-      if (row.record) {
-        updated = await updateAirlinePricing(row.record.id, { price });
-      } else {
-        updated = await createAirlinePricing({
-          airline: toApiKey(row.frontendId),
-          price,
-        });
-      }
-
-      setAirRows((prev) =>
-        prev.map((r) =>
-          r.frontendId === id
-            ? {
-                ...r,
-                record: updated,
-                draftPrice: String(updated.price),
-                saving: false,
-                saved: true,
-                error: null,
-              }
-            : r,
-        ),
-      );
-    } catch (err) {
-      const msg =
-        err instanceof SecurityApprovalServiceError
-          ? err.message
-          : "فشل الحفظ، حاول مجدداً";
-      setAirRows((prev) =>
-        prev.map((r) =>
-          r.frontendId === id ? { ...r, saving: false, error: msg } : r,
-        ),
-      );
-    }
+    setCatalog({ ...catalog, entries });
+    setNotice((action.type === "delete" ? "تم حذف " : "تم حفظ ") + entry.labelAr + ".");
+    setAction(null);
   }
 
   return (
-    <div className="w-full">
-      {/* Header */}
-      <div className="mb-8">
-        <h1 className="text-3xl font-bold text-[#111] mb-2">الموافقات الأمنية</h1>
-        <p className="text-[#6B7280] text-sm">
-          إدارة أسعار الموافقات الأمنية — تعديل الأسعار فقط، بدون إضافة أو تعديل أسماء الجنسيات
-        </p>
+    <section aria-labelledby={kind + "-heading"} className="min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 p-4 sm:p-5">
+        <h2 id={kind + "-heading"} className="flex items-center gap-2 text-lg font-bold text-slate-900">
+          <Icon size={20} className="text-slate-500" aria-hidden="true" />
+          {title}
+        </h2>
+        {catalog?.managed && (
+          <button type="button" className={primary} onClick={() => { setNotice(""); setAction({ type: "add" }); }}>
+            <Plus size={17} aria-hidden="true" />
+            إضافة {single}
+          </button>
+        )}
       </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-start">
-        {/* â”€â”€ Nationality Pricing â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
-        <div className="bg-white rounded-2xl border border-[#E5E7EB] shadow-sm overflow-hidden">
-          <div className="bg-[#111] px-6 py-4 flex items-center justify-between">
-            <h2 className="text-lg font-bold text-white">الأسعار حسب الجنسية</h2>
-            {natLoadError && (
-              <button
-                onClick={() => loadNationalities()}
-                className="text-xs text-white/70 hover:text-white underline"
-              >
-                إعادة المحاولة
-              </button>
-            )}
-          </div>
-
-          {natLoadError && (
-            <div className="m-4 px-4 py-3 bg-red-50 border border-red-200 rounded-xl text-sm text-red-600">
-              {natLoadError}
-            </div>
-          )}
-
-          <div className="divide-y divide-[#F3F4F6] max-h-[70vh] overflow-y-auto">
-            {natLoading ? (
-              Array.from({ length: 5 }).map((_, i) => (
-                <RowSkeleton key={i} cols={2} />
-              ))
-            ) : (
-              natRows.map((row) => (
-                <div
-                  key={row.frontendId}
-                  className="p-4 hover:bg-[#F9FAFB] transition-colors"
-                >
-                  <div className="font-medium text-[#111] mb-3 text-sm">
-                    {row.labelAr}
-                  </div>
-                  <div className="grid grid-cols-2 gap-3 mb-3">
-                    {/* 24h price */}
-                    <div>
-                      <label className="text-xs text-[#6B7280] block mb-1.5">
-                        سعر 24 ساعة ($)
-                      </label>
-                      <input
-                        type="number"
-                        min="0"
-                        step="any"
-                        placeholder="0"
-                        value={row.draft24}
-                        onChange={(e) =>
-                          updateNatDraft(row.frontendId, "24", e.target.value)
-                        }
-                        className="w-full px-3 py-2 border border-[#E5E7EB] rounded-xl text-sm outline-none focus:border-[#111] transition-all"
-                      />
-                    </div>
-                    {/* 72h price */}
-                    <div>
-                      <label className="text-xs text-[#6B7280] block mb-1.5">
-                        سعر 72 ساعة ($)
-                      </label>
-                      <input
-                        type="number"
-                        min="0"
-                        step="any"
-                        placeholder="0"
-                        value={row.draft72}
-                        onChange={(e) =>
-                          updateNatDraft(row.frontendId, "72", e.target.value)
-                        }
-                        className="w-full px-3 py-2 border border-[#E5E7EB] rounded-xl text-sm outline-none focus:border-[#111] transition-all"
-                      />
-                    </div>
-                  </div>
-
-                  {row.error && (
-                    <p className="text-red-500 text-xs mb-2">{row.error}</p>
-                  )}
-
-                  <div className="flex items-center justify-between gap-2">
-                    {row.saved ? (
-                      <SavedBadge />
-                    ) : (
-                      <span className="text-xs text-[#9CA3AF]">
-                        {row.record ? "معدّل" : "غير محفوظ"}
-                      </span>
-                    )}
-                                          <SaveButton saving={row.saving} saved={row.saved} dirty={isNationalityDirty(row)} onClick={() => saveNationality(row.frontendId)} />
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
+      {catalog && !catalog.managed && (
+        <p className="border-b border-amber-100 bg-amber-50 px-4 py-3 text-sm text-amber-900 sm:px-5">
+          تعديل الأسعار متاح. تفعيل إدارة الأسماء والإضافة والحذف يتطلب تحديث الخدمة.
+        </p>
+      )}
+      <div role="status" className={notice ? "border-b border-emerald-100 bg-emerald-50 px-4 py-3 text-sm text-emerald-800 sm:px-5" : "sr-only"}>{notice}</div>
+      {loadError ? (
+        <div className="grid justify-items-start gap-3 p-5">
+          <p role="alert" dir="auto" className="text-sm text-red-700">{loadError}</p>
+          <button type="button" className={secondary} onClick={() => { setLoadError(""); setAttempt((value) => value + 1); }}>
+            إعادة المحاولة
+          </button>
         </div>
-
-        {/* â”€â”€ Airline Pricing â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
-        <div className="bg-white rounded-2xl border border-[#E5E7EB] shadow-sm overflow-hidden">
-          <div className="bg-[#111] px-6 py-4 flex items-center justify-between">
-            <h2 className="text-lg font-bold text-white">الأسعار حسب شركة الطيران</h2>
-            {airLoadError && (
-              <button
-                onClick={() => loadAirlines()}
-                className="text-xs text-white/70 hover:text-white underline"
-              >
-                إعادة المحاولة
-              </button>
-            )}
-          </div>
-
-          {airLoadError && (
-            <div className="m-4 px-4 py-3 bg-red-50 border border-red-200 rounded-xl text-sm text-red-600">
-              {airLoadError}
-            </div>
-          )}
-
-          <div className="divide-y divide-[#F3F4F6]">
-            {airLoading ? (
-              Array.from({ length: 4 }).map((_, i) => (
-                <RowSkeleton key={i} cols={1} />
-              ))
-            ) : (
-              <>
-                {airRows.map((row) => (
-                  <div
-                    key={row.frontendId}
-                    className="p-4 hover:bg-[#F9FAFB] transition-colors"
-                  >
-                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                      <div className="font-medium text-[#111] text-sm pt-1">
-                        {row.labelAr}
-                      </div>
-                      <div className="flex items-start gap-2 w-full sm:w-auto">
-                        <div className="flex-1 sm:w-32">
-                          <label className="text-xs text-[#6B7280] block mb-1.5">
-                            الرسوم الإضافية ($)
-                          </label>
-                          <input
-                            type="number"
-                            min="0"
-                            step="any"
-                            placeholder="0"
-                            value={row.draftPrice}
-                            onChange={(e) =>
-                              updateAirDraft(row.frontendId, e.target.value)
-                            }
-                            className="w-full px-3 py-2 border border-[#E5E7EB] rounded-xl text-sm outline-none focus:border-[#111] transition-all"
-                          />
-                        </div>
-                        <div className="flex flex-col gap-1.5 mt-5">
-                                                    <SaveButton saving={row.saving} saved={row.saved} dirty={isAirlineDirty(row)} onClick={() => saveAirline(row.frontendId)} />
-                        </div>
-                      </div>
+      ) : !catalog ? (
+        <p className="p-5 text-sm text-slate-500" role="status">جارٍ تحميل القائمة…</p>
+      ) : !catalog.entries.length ? (
+        <p className="p-5 text-sm text-slate-500">القائمة فارغة.</p>
+      ) : (
+        <ul className="divide-y divide-slate-100">
+          {catalog.entries.map((entry) => (
+            <li key={entry.key} className="flex flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-5">
+              <div className="min-w-0 flex-1 basis-40">
+                <p className="break-words font-semibold text-slate-900"><bdi>{entry.labelAr}</bdi></p>
+                <p className="break-words text-sm text-slate-500"><bdi lang="en">{entry.labelEn}</bdi></p>
+                <dl className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">
+                  {prices.map((label, index) => (
+                    <div key={label} className="flex gap-1.5">
+                      <dt>{label.replace(" ($)", "")}</dt>
+                      <dd className="font-semibold text-slate-900" dir="ltr">{formatPriceCode(entry.prices[index])}</dd>
                     </div>
+                  ))}
+                </dl>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {(catalog.managed || entry.key !== "egyptair") && (
+                  <button type="button" className={secondary} aria-label={"تعديل " + entry.labelAr}
+                    onClick={() => { setNotice(""); setAction({ type: "edit", entry }); }}>
+                    <Pencil size={15} aria-hidden="true" />
+                    {catalog.managed ? "تعديل" : "تعديل السعر"}
+                  </button>
+                )}
+                {catalog.managed && entry.id && (
+                  <button type="button" className={button + " bg-red-50 text-red-700 hover:bg-red-100"}
+                    aria-label={"حذف " + entry.labelAr}
+                    onClick={() => { setNotice(""); setAction({ type: "delete", entry }); }}>
+                    <Trash2 size={15} aria-hidden="true" />
+                    حذف
+                  </button>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      {catalog && action && (
+        <CatalogDialog kind={kind} catalog={catalog} action={action} onClose={() => setAction(null)} onComplete={complete} />
+      )}
+    </section>
+  );
+}
 
-                    {row.error && (
-                      <p className="text-red-500 text-xs mt-2">{row.error}</p>
-                    )}
-                    {row.saved && (
-                      <div className="mt-2">
-                        <SavedBadge />
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </>
-            )}
-          </div>
-        </div>
+export default function SecurityApprovalsPage() {
+  return (
+    <div className="w-full" dir="rtl">
+      <header className="mb-6">
+        <h1 className="mb-2 text-2xl font-bold text-[#111] sm:text-3xl">الموافقات الأمنية</h1>
+        <p className="text-sm text-slate-600">إدارة الجنسيات وشركات الطيران وأسعارها في نموذج الموافقات الأمنية.</p>
+      </header>
+      <div className="grid items-start gap-5 xl:grid-cols-2">
+        <CatalogSection kind="nationality" />
+        <CatalogSection kind="airline" />
       </div>
     </div>
   );
 }
-
-
-
-

@@ -144,7 +144,7 @@ export default function AdminDashboard() {
               { label: "الفنادق", desc: "إضافة وتعديل وحذف الفنادق", href: "/admin/hotels", color: "bg-[#F5F3FF]", textColor: "text-[#7C3AED]" },
               { label: "الرحلات", desc: "إدارة الرحلات السياحية والأسعار", href: "/admin/trips", color: "bg-[#FFFBEB]", textColor: "text-[#D97706]" },
               { label: "الرئيسية", desc: "صور العروض والمعرض", href: "/admin/homepage", color: "bg-[#F0F9FF]", textColor: "text-[#0284C7]" },
-              { label: "الموافقات الأمنية", desc: "أسعار الجنسيات وشركات الطيران", href: "/admin/security-approvals", color: "bg-[#ECFDF5]", textColor: "text-[#059669]" },
+              { label: "الموافقات الأمنية", desc: "إدارة الجنسيات وشركات الطيران", href: "/admin/security-approvals", color: "bg-[#ECFDF5]", textColor: "text-[#059669]" },
               { label: "من نحن", desc: "الأسئلة الشائعة والتقييمات", href: "/admin/about", color: "bg-[#EEF2FF]", textColor: "text-[#4F46E5]" },
             ].map((item) => (
               <Link

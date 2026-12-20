@@ -4,6 +4,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Utensils } from "lucide-react";
 import HotelDetailSkeleton from "@/components/detail-skeletons/HotelDetailSkeleton";
 import FlexibleImage from "@/components/FlexibleImage";
 import LocalizedDatePicker from "@/components/LocalizedDatePicker";
@@ -25,9 +26,10 @@ import {
 import { pricePair, samePricePair, type PricePair } from "@/lib/visitor-pricing";
 import { useVisitorPricing } from "@/lib/visitor-pricing-context";
 import { useI18n } from "@/lib/i18n/dictionary-context";
-import { getHotelBySlug, getHotelMealPlanLabel, type HotelRecord } from "@/lib/hotel-service";
+import { getGuestHotelMealPlanLabel, getHotelBySlug, type HotelRecord } from "@/lib/hotel-service";
 import { formatHotelRoomCapacity } from "@/lib/hotel-room-capacity";
 import HotelRoomCapacityText from "./HotelRoomCapacityText";
+import HotelRoomMealPlan from "./HotelRoomMealPlan";
 import { Suspense } from "react";
 import HotelStayBooking from "./HotelStayBooking";
 import HotelOptionDescription from "./HotelOptionDescription";
@@ -160,7 +162,7 @@ function buildLocalizedHotelView(hotel: HotelRecord, language: "ar" | "en", reso
         id: hotel.id,
         slug: hotel.slugEn || hotel.slug,
         name: isAr ? hotel.nameAr : hotel.nameEn,
-        mealPlanLabel: hotel.mealPlan ? getHotelMealPlanLabel(hotel.mealPlan, language) : "",
+        mealPlanLabel: hotel.mealPlan ? getGuestHotelMealPlanLabel(hotel.mealPlan, language) : "",
         nameAr: hotel.nameAr,
         nameEn: hotel.nameEn,
         city: isAr ? hotel.destinationLabelAr : hotel.destinationLabelEn,
@@ -445,7 +447,8 @@ function HotelHero({
                     <div className="relative z-10 w-full max-w-[900px] px-5 pt-32 pb-8 md:px-14 md:pt-48 md:pb-12">
                         <ScrollReveal delay={100}>
                             {hotel.mealPlanLabel && (
-                                <span className="mb-3 inline-flex items-center rounded-full bg-sky-50 px-3 py-1 text-xs font-semibold text-sky-700 ring-1 ring-sky-100">
+                                <span className="mb-3 inline-flex items-center gap-1.5 rounded-full bg-sky-50 px-3 py-1 text-xs font-semibold text-sky-700 ring-1 ring-sky-100">
+                                    <Utensils size={12} aria-hidden />
                                     {hotel.mealPlanLabel}
                                 </span>
                             )}
@@ -1013,7 +1016,6 @@ export default function HotelDetailClient() {
                                                                 <p className="text-sm font-bold leading-tight text-[#0f172a]">{hotelRoom.name}</p>
                                                                 {hotelRoom.description && <HotelOptionDescription description={hotelRoom.description} ar={isAr} />}
                                                                 <HotelRoomCapacityText details={hotelRoom.capacityDetails} />
-                                                                <HotelOptionPhotos photos={hotelRoom.photos} name={hotelRoom.name} ar={isAr} />
                                                             </div>
                                                         </div>
                                                         <span className={`shrink-0 font-semibold ${isSelected ? "text-[#0EA5E9]" : "text-[#0f172a]"}`}>
@@ -1021,6 +1023,7 @@ export default function HotelDetailClient() {
                                                         </span>
                                                     </div>
 
+                                                    <HotelRoomMealPlan mealPlan={hotelData?.mealPlan ?? null} lang={lang} roomName={hotelRoom.name} photos={hotelRoom.photos} />
                                                     <div
                                                         className={`relative z-20 mt-3 flex items-center justify-between border-t pt-3 ${
                                                             isSelected ? "border-[#0EA5E9]/20" : "border-[#e2e8f0]"

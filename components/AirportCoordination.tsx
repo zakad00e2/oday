@@ -1,25 +1,15 @@
 "use client";
 
-import { useState, useCallback, useMemo, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useI18n } from "@/lib/i18n/dictionary-context";
 import Link from "next/link";
-import {
-    NATIONALITY_OPTIONS,
-    AIRLINES,
-    type NationalityId,
-} from "@/lib/airport-config";
 import {
     buildWhatsAppMessage,
     buildWhatsAppUrl,
     AirportFormData,
 } from "@/lib/whatsapp-message";
 import { formatPrice, formatPriceWithSign } from "@/lib/currency";
-import {
-    listNationalityPricing,
-    listAirlinePricing,
-    type NationalityPricingRecord,
-    type AirlinePricingRecord,
-} from "@/lib/security-approval-service";
+import { listApprovalCatalog, type ApprovalCatalogEntry, type ApprovalCatalogKind } from "@/lib/security-approval-service";
 
 /* ─── Types ──────────────────────────────────────────────────── */
 type ServiceType = "24h" | "72h" | null;
@@ -219,13 +209,58 @@ function LocalizedDatePicker({
 }
 
 /* ─── Component ──────────────────────────────────────────────── */
+function useApprovalOptions(kind: ApprovalCatalogKind) {
+    const [entries, setEntries] = useState<ApprovalCatalogEntry[] | null>(null);
+    const [failed, setFailed] = useState(false);
+    const [attempt, setAttempt] = useState(0);
+
+    useEffect(() => {
+        const controller = new AbortController();
+        void listApprovalCatalog(kind, { signal: controller.signal }).then((catalog) => {
+            if (!controller.signal.aborted) setEntries(catalog.entries);
+        }).catch(() => {
+            if (!controller.signal.aborted) setFailed(true);
+        });
+        return () => controller.abort();
+    }, [kind, attempt]);
+
+    function retry() {
+        setFailed(false);
+        setAttempt((value) => value + 1);
+    }
+
+    return { entries, failed, retry };
+}
+
+function ApprovalOptionsFeedback({ options, lang, empty }: {
+    options: ReturnType<typeof useApprovalOptions>;
+    lang: string;
+    empty: string;
+}) {
+    const isAr = lang === "ar";
+    if (options.failed) {
+        return (
+            <div className="mt-2 flex flex-wrap items-center gap-2 text-sm text-red-700" role="alert">
+                <span>{isAr ? "تعذّر تحميل القائمة." : "Unable to load the options."}</span>
+                <button type="button" className="font-semibold underline underline-offset-2" onClick={options.retry}>
+                    {isAr ? "إعادة المحاولة" : "Retry"}
+                </button>
+            </div>
+        );
+    }
+    if (options.entries?.length) return null;
+    return <p className="mt-2 text-sm text-slate-600" role="status">
+        {options.entries ? empty : isAr ? "جارٍ تحميل القائمة…" : "Loading options…"}
+    </p>;
+}
+
 export default function AirportCoordination() {
     const { lang } = useI18n();
     const isAr = lang === "ar";
-    const t = useCallback((ar: string, en: string) => (isAr ? ar : en), [isAr]);
+    const t = (ar: string, en: string) => isAr ? ar : en;
 
     // ── Document type
-    const [nationalityId, setNationalityId] = useState<NationalityId | null>(null);
+    const [nationalityId, setNationalityId] = useState("");
 
     // ── Service type
     const [serviceType, setServiceType] = useState<ServiceType>(null);
@@ -253,48 +288,16 @@ export default function AirportCoordination() {
     const [showConfirmModal, setShowConfirmModal] = useState(false);
     const [whatsappUrl, setWhatsappUrl] = useState("");
 
-    // ── API Pricing ────────────────────────────────────────────── 
-    const [natPricingMap, setNatPricingMap] = useState<Map<string, NationalityPricingRecord>>(new Map());
-    const [airPricingMap, setAirPricingMap] = useState<Map<string, AirlinePricingRecord>>(new Map());
-
-    useEffect(() => {
-        const controller = new AbortController();
-        void listNationalityPricing(controller.signal).then((records) => {
-            setNatPricingMap(new Map(records.map((r) => [r.nationalityKey, r])));
-            setServiceType(null);
-        }).catch(() => {
-            // Silently fall back to airport-config.ts hardcoded values
-        });
-        void listAirlinePricing(controller.signal).then((records) => {
-            setAirPricingMap(new Map(records.map((r) => [r.airlineKey, r])));
-        }).catch(() => {
-            // Silently fall back to zero until a priced airline is selected
-        });
-        return () => controller.abort();
-    }, []);
+    const nationalities = useApprovalOptions("nationality");
+    const airlines = useApprovalOptions("airline");
+    const egyptair = airlines.entries?.find((option) => option.key === "egyptair");
+    const otherAirlines = airlines.entries?.filter((option) => option.key !== "egyptair") ?? [];
 
     /* ─── Pricing ───────────────────────────────────────────────── */
-    const selectedNationality = useMemo(
-        () => NATIONALITY_OPTIONS.find((option) => option.id === nationalityId) ?? null,
-        [nationalityId]
-    );
-    const selectedNationalityLabel = useMemo(() => {
-        if (!selectedNationality) return "";
-        return isAr ? selectedNationality.labelAr : selectedNationality.labelEn;
-    }, [isAr, selectedNationality]);
-
-    // Resolve prices: prefer API data, fall back to airport-config.ts hardcoded values
-    const resolvedPrice24 = useMemo(() => {
-        if (!selectedNationality) return 0;
-        const apiRecord = natPricingMap.get(selectedNationality.id);
-        return apiRecord ? apiRecord.price24h : selectedNationality.price24;
-    }, [selectedNationality, natPricingMap]);
-
-    const resolvedPrice72 = useMemo(() => {
-        if (!selectedNationality) return 0;
-        const apiRecord = natPricingMap.get(selectedNationality.id);
-        return apiRecord ? apiRecord.price72h : selectedNationality.price72;
-    }, [selectedNationality, natPricingMap]);
+    const selectedNationality = nationalities.entries?.find((option) => option.key === nationalityId);
+    const selectedNationalityLabel = selectedNationality ? t(selectedNationality.labelAr, selectedNationality.labelEn) : "";
+    const resolvedPrice24 = selectedNationality?.prices[0] ?? 0;
+    const resolvedPrice72 = selectedNationality?.prices[1] ?? 0;
 
     const basePrice =
         serviceType === "24h"
@@ -303,61 +306,42 @@ export default function AirportCoordination() {
                 ? resolvedPrice72
                 : 0;
 
-    const selectedOtherAirlineRecord = useMemo(() => {
-        if (!otherAirlineId) return null;
-        return airPricingMap.get(otherAirlineId) ?? null;
-    }, [otherAirlineId, airPricingMap]);
+    const selectedAirline = airlineChoice === "egyptair" ? egyptair
+        : airlineChoice === "other" ? otherAirlines.find((option) => option.key === otherAirlineId)
+            : undefined;
+    const extraFee = selectedAirline?.prices[0] ?? 0;
+    const airlineFeeDisplay = selectedAirline
+        ? extraFee > 0 ? formatPriceWithSign(extraFee, lang) : t("مجاناً", "Free")
+        : "—";
 
-    const extraFee = useMemo(() => {
-        if (!airlineChoice || airlineChoice === "egyptair") return 0;
-        return selectedOtherAirlineRecord?.price ?? 0;
-    }, [airlineChoice, selectedOtherAirlineRecord]);
-
-    const airlineFeeDisplay = useMemo(() => {
-        if (!airlineChoice) return "—";
-        if (airlineChoice === "egyptair") return t("مجاناً", "Free");
-        if (!otherAirlineId) return "—";
-        return extraFee > 0 ? formatPriceWithSign(extraFee, lang) : t("مجاناً", "Free");
-    }, [airlineChoice, otherAirlineId, extraFee, lang, t]);
-
-    const otherAirlineFeeHint = useMemo(() => {
-        if (!otherAirlineId) {
-            return t(
-                "يتم احتساب الرسوم حسب شركة الطيران التي تختارها",
-                "The fee is based on the airline you select"
-            );
-        }
-        return extraFee > 0
+    const otherAirlineFeeHint = !otherAirlineId || airlineChoice !== "other"
+        ? t("يتم احتساب الرسوم حسب شركة الطيران التي تختارها", "The fee is based on the airline you select")
+        : extraFee > 0
             ? `${t("رسوم الشركة المختارة", "Selected airline fee")} ${formatPriceWithSign(extraFee, lang)}`
             : t("بدون رسوم إضافية", "No extra fee");
-    }, [otherAirlineId, extraFee, lang, t]);
 
     const total = selectedNationality && serviceType ? basePrice + extraFee : 0;
 
     /* ─── Airline display name ─────────────────────────────────── */
-    const resolvedAirlineName = useMemo(() => {
-        if (airlineChoice === "egyptair") return t("مصر للطيران (EgyptAir)", "EgyptAir");
-        if (!otherAirlineId) return "";
-        if (otherAirlineId === "other") return customAirlineName || t("أخرى", "Other");
-        const found = AIRLINES.find((a) => a.id === otherAirlineId);
-        return found ? (isAr ? found.labelAr : found.labelEn) : "";
-    }, [airlineChoice, otherAirlineId, customAirlineName, isAr, t]);
+    const resolvedAirlineName = selectedAirline
+        ? selectedAirline.key === "other" ? customAirlineName.trim() : t(selectedAirline.labelAr, selectedAirline.labelEn)
+        : "";
 
     /* ─── Validation ───────────────────────────────────────────── */
-    const validate = useCallback((): boolean => {
+    function validate(): boolean {
         const errs: FormErrors = {};
 
-        if (!nationalityId) errs.nationalityId = t("يرجى اختيار الجنسية", "Please select a nationality");
+        if (!selectedNationality) errs.nationalityId = t("يرجى اختيار الجنسية", "Please select a nationality");
         if (!serviceType || basePrice <= 0) errs.serviceType = t("يرجى اختيار نوع خدمة متاح", "Please select an available service type");
         
         if (!country.trim()) errs.country = t("يرجى إدخال بلد المغادرة", "Please enter the departure country");
         if (!airport.trim()) errs.airport = t("يرجى إدخال مطار المغادرة", "Please enter the departure airport");
 
-        if (!airlineChoice) {
+        if (!airlineChoice || (airlineChoice === "egyptair" && !selectedAirline)) {
             errs.airline = t("يرجى اختيار شركة الطيران", "Please select the airline");
-        } else if (airlineChoice === "other" && !otherAirlineId) {
+        } else if (airlineChoice === "other" && !selectedAirline) {
             errs.otherAirline = t("يرجى اختيار شركة الطيران من القائمة", "Please choose the airline from the list");
-        } else if (airlineChoice === "other" && otherAirlineId === "other" && !customAirlineName.trim()) {
+        } else if (selectedAirline?.key === "other" && !customAirlineName.trim()) {
             errs.customAirlineName = t("يرجى كتابة اسم شركة الطيران", "Please enter the airline name");
         }
 
@@ -367,45 +351,42 @@ export default function AirportCoordination() {
 
         setErrors(errs);
         return Object.keys(errs).length === 0;
-    }, [airlineChoice, basePrice, country, customAirlineName, nationalityId, fullName, otherAirlineId, airport, serviceType, t, whatsapp, agreedToPolicies]);
+    }
 
     /* ─── Submit ───────────────────────────────────────────────── */
-    const handleSubmit = useCallback(
-        (e: React.FormEvent) => {
-            e.preventDefault();
-            if (!validate()) return;
+    function handleSubmit(e: React.FormEvent) {
+        e.preventDefault();
+        if (!validate()) return;
 
-            setLoading(true);
+        setLoading(true);
 
-            const formData: AirportFormData = {
-                nationalityId: nationalityId!,
-                nationalityLabel: selectedNationalityLabel,
-                serviceType: serviceType!,
-                basePrice,
-                airlineName: resolvedAirlineName,
-                extraFee,
-                total,
-                country: country.trim(),
-                airport: airport.trim(),
-                travelDate,
-                fullName: fullName.trim(),
-                whatsappNumber: whatsapp.trim(),
-                email: email.trim(),
-                notes: notes.trim(),
-            };
+        const formData: AirportFormData = {
+            nationalityId,
+            nationalityLabel: selectedNationalityLabel,
+            serviceType: serviceType!,
+            basePrice,
+            airlineName: resolvedAirlineName,
+            extraFee,
+            total,
+            country: country.trim(),
+            airport: airport.trim(),
+            travelDate,
+            fullName: fullName.trim(),
+            whatsappNumber: whatsapp.trim(),
+            email: email.trim(),
+            notes: notes.trim(),
+        };
 
-            const message = buildWhatsAppMessage(formData, lang);
-            const url = buildWhatsAppUrl(message);
+        const message = buildWhatsAppMessage(formData, lang);
+        const url = buildWhatsAppUrl(message);
 
-            // Small delay to feel natural
-            setTimeout(() => {
-                setWhatsappUrl(url);
-                setShowConfirmModal(true);
-                setLoading(false);
-            }, 600);
-        },
-        [validate, nationalityId, selectedNationalityLabel, serviceType, basePrice, resolvedAirlineName, extraFee, total, country, airport, travelDate, fullName, whatsapp, email, notes, lang]
-    );
+        // Small delay to feel natural
+        setTimeout(() => {
+            setWhatsappUrl(url);
+            setShowConfirmModal(true);
+            setLoading(false);
+        }, 600);
+    }
 
     /* ─── Helpers ──────────────────────────────────────────────── */
     const labelClass = "block text-sm font-semibold text-[#0F172A] mb-1.5";
@@ -417,8 +398,6 @@ export default function AirportCoordination() {
     const selectedBadgeSideClass = isAr ? "left-3" : "right-3";
     const noteItemPaddingClass = isAr ? "pr-5" : "pl-5";
     const noteItemBulletClass = isAr ? "right-0" : "left-0";
-
-    const otherAirlines = AIRLINES.filter((a) => !a.isEgyptAir);
 
     /* ─── Render ───────────────────────────────────────────────── */
 
@@ -578,21 +557,22 @@ export default function AirportCoordination() {
                                     {t("الجنسية", "Nationality")}
                                 </h2>
                                 <div>
-                                    <label className={labelClass}>{t("اختر الجنسية", "Choose nationality")} *</label>
+                                    <label htmlFor="approval-nationality" className={labelClass}>{t("اختر الجنسية", "Choose nationality")} *</label>
                                     <div className="relative">
                                         <select
-                                            value={nationalityId ?? ""}
+                                            id="approval-nationality"
+                                            value={nationalityId}
+                                            disabled={!nationalities.entries?.length}
                                             onChange={(e) => {
-                                                const value = e.target.value;
-                                                setNationalityId(value ? (value as NationalityId) : null);
+                                                setNationalityId(e.target.value);
                                                 setServiceType(null);
                                                 setErrors((p) => ({ ...p, nationalityId: undefined }));
                                             }}
                                             className={`${inputClass} appearance-none ${choiceTextAlignClass} ${isAr ? "pl-10" : "pr-10"}`}
                                         >
                                             <option value="">{t("اختر الجنسية من القائمة", "Select nationality from the list")}</option>
-                                            {NATIONALITY_OPTIONS.map((option) => (
-                                                <option key={option.id} value={option.id}>
+                                            {nationalities.entries?.map((option) => (
+                                                <option key={option.key} value={option.key}>
                                                     {isAr ? option.labelAr : option.labelEn}
                                                 </option>
                                             ))}
@@ -603,12 +583,14 @@ export default function AirportCoordination() {
                                             </svg>
                                         </div>
                                     </div>
-                                    <p className="mt-3 text-sm text-[#6B7280]">
+                                    <ApprovalOptionsFeedback options={nationalities} lang={lang}
+                                        empty={t("لا توجد جنسيات متاحة حاليًا.", "No nationalities are currently available.")} />
+                                    {Boolean(nationalities.entries?.length) && <p className="mt-3 text-sm text-[#6B7280]">
                                         {t(
                                             "سيتم تحديد السعر تلقائياً بعد اختيار الجنسية",
                                             "Pricing updates automatically after you choose the nationality and service type."
                                         )}
-                                    </p>
+                                    </p>}
                                     {errors.nationalityId && <p className={errorClass}>{errors.nationalityId}</p>}
                                 </div>
                             </div>
@@ -674,10 +656,13 @@ export default function AirportCoordination() {
                                     {t("شركة الطيران", "Airline")}
                                 </h2>
 
-                                <div className="grid sm:grid-cols-2 gap-4 mb-4">
+                                <ApprovalOptionsFeedback options={airlines} lang={lang}
+                                    empty={t("لا توجد شركات طيران متاحة حاليًا.", "No airlines are currently available.")} />
+                                {Boolean(airlines.entries?.length) && <div className={`grid gap-4 mb-4 ${egyptair && otherAirlines.length ? "sm:grid-cols-2" : ""}`}>
                                     {/* EgyptAir */}
-                                    <button
+                                    {egyptair && <button
                                         type="button"
+                                        aria-pressed={airlineChoice === "egyptair"}
                                         onClick={() => { setAirlineChoice("egyptair"); setErrors((p) => ({ ...p, airline: undefined, otherAirline: undefined })); }}
                                         className={`relative rounded-xl border-2 p-4 flex flex-col justify-center ${choiceTextAlignClass} transition-all duration-200 cursor-pointer ${airlineChoice === "egyptair"
                                             ? "border-[#0EA5E9] bg-[#F0F9FF]"
@@ -692,19 +677,22 @@ export default function AirportCoordination() {
                                                     <svg className="w-3 h-3 text-white" fill="none" stroke="currentColor" strokeWidth={3} viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg>
                                                 )}
                                             </div>
-                                            <h3 className="font-bold text-[#111] text-sm">{t("مصر للطيران (EgyptAir)", "EgyptAir")}</h3>
+                                            <h3 className="font-bold text-[#111] text-sm">{t(egyptair.labelAr, egyptair.labelEn)}</h3>
                                         </div>
                                         <div className={`mt-2 ${isAr ? 'mr-8' : 'ml-8'}`}>
                                             <p className="text-xs text-green-600 font-medium flex items-center gap-1">
                                                 <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M4.5 12.75l6 6 9-13.5" /></svg>
-                                                {t("بدون رسوم إضافية", "No extra fee")}
+                                                {egyptair.prices[0] > 0
+                                                    ? formatPriceWithSign(egyptair.prices[0], lang)
+                                                    : t("بدون رسوم إضافية", "No extra fee")}
                                             </p>
                                         </div>
-                                    </button>
+                                    </button>}
 
                                     {/* Other */}
-                                    <button
+                                    {otherAirlines.length > 0 && <button
                                         type="button"
+                                        aria-pressed={airlineChoice === "other"}
                                         onClick={() => { setAirlineChoice("other"); setErrors((p) => ({ ...p, airline: undefined })); }}
                                         className={`relative rounded-xl border-2 p-4 flex flex-col justify-center ${choiceTextAlignClass} transition-all duration-200 cursor-pointer ${airlineChoice === "other"
                                             ? "border-[#0EA5E9] bg-[#F0F9FF]"
@@ -724,8 +712,8 @@ export default function AirportCoordination() {
                                         <div className={`mt-2 ${isAr ? 'mr-8' : 'ml-8'}`}>
                                             <p className="text-xs text-amber-600 font-medium">{otherAirlineFeeHint}</p>
                                         </div>
-                                    </button>
-                                </div>
+                                    </button>}
+                                </div>}
 
                                 {errors.airline && <p className={errorClass}>{errors.airline}</p>}
 
@@ -733,15 +721,16 @@ export default function AirportCoordination() {
                                 {airlineChoice === "other" && (
                                     <div className="space-y-4 mt-4 p-4 bg-[#F8FAFC] rounded-xl border border-[#E2E8F0]">
                                         <div>
-                                            <label className={labelClass}>{t("اختر شركة الطيران", "Choose the airline")} *</label>
+                                            <label htmlFor="approval-airline" className={labelClass}>{t("اختر شركة الطيران", "Choose the airline")} *</label>
                                             <select
+                                                id="approval-airline"
                                                 value={otherAirlineId}
                                                 onChange={(e) => { setOtherAirlineId(e.target.value); setErrors((p) => ({ ...p, otherAirline: undefined })); }}
                                                 className={inputClass + " cursor-pointer"}
                                             >
                                                 <option value="">{t("— اختر —", "— Select —")}</option>
                                                 {otherAirlines.map((a) => (
-                                                    <option key={a.id} value={a.id}>
+                                                    <option key={a.key} value={a.key}>
                                                         {isAr ? a.labelAr : a.labelEn}
                                                     </option>
                                                 ))}

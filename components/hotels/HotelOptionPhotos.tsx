@@ -32,7 +32,7 @@ export default function HotelOptionPhotos({ photos, name, ar, thumbnail = false 
     <button type="button" aria-haspopup="dialog" aria-label={`${viewPhotos} · ${name}`} onClick={() => setIndex(0)}
       className={thumbnail
         ? "relative z-20 h-16 w-20 shrink-0 overflow-hidden rounded-lg bg-slate-200 focus-visible:outline-2 focus-visible:outline-sky-700 sm:h-20 sm:w-24"
-        : "relative z-20 mt-1 inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-sm text-xs font-semibold text-sky-800 hover:underline focus-visible:outline-2 focus-visible:outline-sky-700"}>
+        : "relative z-20 inline-flex min-h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-sm text-xs font-semibold whitespace-nowrap text-sky-800 hover:underline focus-visible:outline-2 focus-visible:outline-sky-700"}>
       {thumbnail ? <FlexibleImage src={urls[0]} alt="" fill sizes="96px" className="object-cover" />
         : <><ImageIcon size={15} aria-hidden="true" />{viewPhotos}</>}
     </button>
