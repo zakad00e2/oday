@@ -1,10 +1,10 @@
 "use client";
 
-import { useState, useEffect, useMemo, useRef } from "react";
+import { useState, useEffect, useMemo, useRef, type CSSProperties } from "react";
 import { CreditCard, LoaderCircle } from "lucide-react";
 import { useI18n } from "@/lib/i18n/dictionary-context";
 import Link from "next/link";
-import PhoneInput, { getCountries, getCountryCallingCode, isPossiblePhoneNumber } from "react-phone-number-input";
+import PhoneInput, { getCountries, getCountryCallingCode, isPossiblePhoneNumber, type Country } from "react-phone-number-input";
 import arPhoneLabels from "react-phone-number-input/locale/ar.json";
 import enPhoneLabels from "react-phone-number-input/locale/en.json";
 import "react-phone-number-input/style.css";
@@ -320,6 +320,7 @@ export default function AirportCoordination() {
     // ── Contact
     const [fullName, setFullName] = useState("");
     const [whatsapp, setWhatsapp] = useState("");
+    const [phoneCountry, setPhoneCountry] = useState<Country | undefined>("EG");
     const [email, setEmail] = useState("");
     const [notes, setNotes] = useState("");
 
@@ -989,11 +990,14 @@ export default function AirportCoordination() {
                                             id="approval-whatsapp"
                                             name="whatsapp"
                                             defaultCountry="EG"
+                                            onCountryChange={setPhoneCountry}
+                                            containerComponentProps={{ dir: "ltr" }}
+                                            style={{ "--phone-dial-code": phoneCountry ? `"+${getCountryCallingCode(phoneCountry)}"` : '""' } as CSSProperties}
                                             labels={phoneLabels[isAr ? "ar" : "en"]}
                                             countrySelectProps={{ "aria-label": t("مقدمة الدولة", "Country calling code") }}
                                             value={whatsapp || undefined}
                                             onChange={(value) => { setWhatsapp(value ?? ""); setErrors((p) => ({ ...p, whatsapp: undefined })); }}
-                                            className="rounded-xl border border-[#E2E8F0] bg-white px-4 py-3 text-sm text-[#0F172A] transition-all focus-within:border-[#0EA5E9] focus-within:ring-2 focus-within:ring-[#0EA5E9]/30 [&_.PhoneInputInput]:bg-transparent [&_.PhoneInputInput]:outline-none [&_.PhoneInputInput::placeholder]:text-[#94A3B8]"
+                                            className="min-h-[52px] rounded-xl border border-[#E2E8F0] bg-white px-4 text-sm text-[#0F172A] transition-all focus-within:border-[#0EA5E9] focus-within:ring-2 focus-within:ring-[#0EA5E9]/30 [&_.PhoneInputCountry]:!mr-3 [&_.PhoneInputCountry]:gap-2 [&_.PhoneInputCountry]:border-r [&_.PhoneInputCountry]:border-[#E2E8F0] [&_.PhoneInputCountry]:pr-3 [&_.PhoneInputCountry]:after:font-semibold [&_.PhoneInputCountry]:after:text-[#334155] [&_.PhoneInputCountry]:after:content-[var(--phone-dial-code)] [&_.PhoneInputCountrySelectArrow]:!ml-0 [&_.PhoneInputCountrySelectArrow]:!opacity-70 [&_.PhoneInputInput]:bg-transparent [&_.PhoneInputInput]:py-3 [&_.PhoneInputInput]:text-left [&_.PhoneInputInput]:outline-none [&_.PhoneInputInput::placeholder]:text-[#94A3B8]"
                                             placeholder={t("رقم الواتساب", "WhatsApp number")}
                                             dir="ltr"
                                             autoComplete="tel"
