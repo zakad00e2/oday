@@ -4,6 +4,10 @@ import { useState, useEffect, useMemo, useRef } from "react";
 import { CreditCard, LoaderCircle } from "lucide-react";
 import { useI18n } from "@/lib/i18n/dictionary-context";
 import Link from "next/link";
+import PhoneInput, { getCountries, getCountryCallingCode, isPossiblePhoneNumber } from "react-phone-number-input";
+import arPhoneLabels from "react-phone-number-input/locale/ar.json";
+import enPhoneLabels from "react-phone-number-input/locale/en.json";
+import "react-phone-number-input/style.css";
 import {
     APPROVAL_PASSPORT_ACCEPT,
     approvalPassportIssue,
@@ -17,6 +21,12 @@ import {
 import { SECURITY_APPROVAL_DEMO, SECURITY_APPROVAL_DEMO_DOCUMENT } from "@/lib/security-approval-demo";
 import { formatPrice, formatPriceWithSign } from "@/lib/currency";
 
+const phoneCountries = getCountries();
+const phoneLabels = {
+    ar: { ...arPhoneLabels, ...Object.fromEntries(phoneCountries.map((country) => [country, `${arPhoneLabels[country]} +${getCountryCallingCode(country)}`])) },
+    en: { ...enPhoneLabels, ...Object.fromEntries(phoneCountries.map((country) => [country, `${enPhoneLabels[country]} +${getCountryCallingCode(country)}`])) },
+};
+
 /* ─── Types ──────────────────────────────────────────────────── */
 type AirlineChoice = "egyptair" | "other";
 
@@ -25,6 +35,7 @@ interface FormErrors {
     serviceType?: string;
     country?: string;
     airport?: string;
+    travelDate?: string;
     airline?: string;
     otherAirline?: string;
     customAirlineName?: string;
@@ -51,6 +62,14 @@ function formatIsoDate(date: Date): string {
     return `${year}-${month}-${day}`;
 }
 
+const travelNoticeDays: Record<ApprovalServiceType, number> = { "24h": 1, "72h": 3 };
+
+function earliestTravelDate(noticeDays: number): string {
+    const date = new Date();
+    date.setDate(date.getDate() + noticeDays);
+    return formatIsoDate(date);
+}
+
 function LocalizedDatePicker({
     value,
     onChange,
@@ -58,6 +77,7 @@ function LocalizedDatePicker({
     label,
     placeholder,
     clearLabel,
+    noticeDays,
 }: {
     value: string;
     onChange: (value: string) => void;
@@ -65,9 +85,12 @@ function LocalizedDatePicker({
     label: string;
     placeholder: string;
     clearLabel: string;
+    noticeDays: number;
 }) {
     const isAr = locale === "ar";
     const selectedDate = parseIsoDate(value);
+    const todayIso = formatIsoDate(new Date());
+    const minDate = earliestTravelDate(noticeDays);
     const [open, setOpen] = useState(false);
     const [visibleMonth, setVisibleMonth] = useState<Date>(() => {
         const base = selectedDate ?? new Date();
@@ -177,19 +200,23 @@ function LocalizedDatePicker({
 
                             const iso = formatIsoDate(date);
                             const isSelected = iso === value;
-                            const isToday = iso === formatIsoDate(new Date());
+                            const isToday = iso === todayIso;
+                            const isDisabled = iso < minDate;
 
                             return (
                                 <button
                                     key={iso}
                                     type="button"
+                                    disabled={isDisabled}
                                     onClick={() => chooseDate(date)}
                                     className={`h-10 rounded-xl text-sm transition-all ${
-                                        isSelected
-                                            ? "bg-[#0EA5E9] text-white shadow-sm"
-                                            : isToday
-                                            ? "border border-[#0EA5E9] text-[#0EA5E9] hover:bg-[#F0F9FF]"
-                                            : "text-[#0F172A] hover:bg-[#F8FAFC]"
+                                        isDisabled
+                                            ? "cursor-not-allowed text-[#CBD5E1]"
+                                            : isSelected
+                                                ? "bg-[#0EA5E9] text-white shadow-sm"
+                                                : isToday
+                                                    ? "border border-[#0EA5E9] text-[#0EA5E9] hover:bg-[#F0F9FF]"
+                                                    : "text-[#0F172A] hover:bg-[#F8FAFC]"
                                     }`}
                                 >
                                     {date.getDate()}
@@ -339,6 +366,14 @@ export default function AirportCoordination() {
             : t("بدون رسوم إضافية", "No extra fee");
 
     const total = selectedNationality && serviceType ? basePrice + extraFee : 0;
+    const noticeDays = serviceType ? travelNoticeDays[serviceType] : 0;
+
+    function selectServiceType(nextService: ApprovalServiceType) {
+        const minDate = earliestTravelDate(travelNoticeDays[nextService]);
+        setServiceType(nextService);
+        setTravelDate((selected) => selected < minDate ? "" : selected);
+        setErrors((previous) => ({ ...previous, serviceType: undefined, travelDate: undefined }));
+    }
 
     const passportErrors = {
         missing: t("يرجى إرفاق جواز السفر أو وثيقة السفر", "Please attach your passport or travel document"),
@@ -355,6 +390,9 @@ export default function AirportCoordination() {
         
         if (!country.trim()) errs.country = t("يرجى إدخال بلد المغادرة", "Please enter the departure country");
         if (!airport.trim()) errs.airport = t("يرجى إدخال مطار المغادرة", "Please enter the departure airport");
+        if (travelDate && travelDate < earliestTravelDate(noticeDays)) {
+            errs.travelDate = t("يرجى اختيار تاريخ سفر متاح أو مسح التاريخ.", "Please select an available travel date or clear the date.");
+        }
 
         if (!airlineChoice || (airlineChoice === "egyptair" && !selectedAirline)) {
             errs.airline = t("يرجى اختيار شركة الطيران", "Please select the airline");
@@ -372,6 +410,7 @@ export default function AirportCoordination() {
 
         if (!fullName.trim()) errs.fullName = t("يرجى إدخال الاسم الكامل", "Please enter your full name");
         if (!whatsapp.trim()) errs.whatsapp = t("يرجى إدخال رقم الواتساب", "Please enter your WhatsApp number");
+        else if (!isPossiblePhoneNumber(whatsapp)) errs.whatsapp = t("يرجى إدخال رقم واتساب صحيح مع مقدمة الدولة", "Please enter a valid WhatsApp number with a country code");
         if (invalidEmail) errs.email = t("يرجى إدخال بريد إلكتروني صالح", "Please enter a valid email address");
         const passportIssue = approvalPassportIssue(passport);
         if (passportIssue) errs.passport = passportErrors[passportIssue];
@@ -578,7 +617,7 @@ export default function AirportCoordination() {
                                     <button
                                         type="button"
                                         disabled={!selectedNationality || resolvedPrice24 <= 0}
-                                        onClick={() => { setServiceType("24h"); setErrors((p) => ({ ...p, serviceType: undefined })); }}
+                                        onClick={() => selectServiceType("24h")}
                                         className={`relative rounded-xl border-2 p-5 ${choiceTextAlignClass} transition-all duration-200 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 ${serviceType === "24h" && resolvedPrice24 > 0
                                             ? "border-[#0EA5E9] bg-[#F0F9FF] shadow-sm"
                                             : "border-[#E2E8F0] bg-white hover:border-[#CBD5E1]"
@@ -612,7 +651,7 @@ export default function AirportCoordination() {
                                     <button
                                         type="button"
                                         disabled={!selectedNationality || resolvedPrice72 <= 0}
-                                        onClick={() => { setServiceType("72h"); setErrors((p) => ({ ...p, serviceType: undefined })); }}
+                                        onClick={() => selectServiceType("72h")}
                                         className={`relative rounded-xl border-2 p-5 ${choiceTextAlignClass} transition-all duration-200 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 ${serviceType === "72h" && resolvedPrice72 > 0
                                             ? "border-[#0EA5E9] bg-[#F0F9FF] shadow-sm"
                                             : "border-[#E2E8F0] bg-white hover:border-[#CBD5E1]"
@@ -764,12 +803,17 @@ export default function AirportCoordination() {
                                         <label className={labelClass}>{t("تاريخ السفر", "Travel date")} <span className="text-[#94A3B8] font-normal">{t("(اختياري)", "(Optional)")}</span></label>
                                         <LocalizedDatePicker
                                             value={travelDate}
-                                            onChange={setTravelDate}
+                                            onChange={(date) => {
+                                                setTravelDate(date);
+                                                setErrors((previous) => ({ ...previous, travelDate: undefined }));
+                                            }}
                                             locale={isAr ? "ar" : "en"}
                                             label={t("اختر من التقويم", "Choose from calendar")}
                                             placeholder={t("اختر التاريخ", "Select a date")}
                                             clearLabel={t("مسح التاريخ", "Clear date")}
+                                            noticeDays={noticeDays}
                                         />
+                                        {errors.travelDate && <p className={errorClass}>{errors.travelDate}</p>}
                                     </div>
                                 </div>
                             </div>
@@ -940,9 +984,23 @@ export default function AirportCoordination() {
                                         {errors.fullName && <p className={errorClass}>{errors.fullName}</p>}
                                     </div>
                                     <div>
-                                        <label className={labelClass}>{t("رقم الواتساب", "WhatsApp number")} *</label>
-                                        <input type="tel" value={whatsapp} onChange={(e) => { setWhatsapp(e.target.value); setErrors((p) => ({ ...p, whatsapp: undefined })); }} className={inputClass} placeholder="+90 555 123 4567" dir="ltr" />
-                                        {errors.whatsapp && <p className={errorClass}>{errors.whatsapp}</p>}
+                                        <label htmlFor="approval-whatsapp" className={labelClass}>{t("رقم الواتساب", "WhatsApp number")} *</label>
+                                        <PhoneInput
+                                            id="approval-whatsapp"
+                                            name="whatsapp"
+                                            defaultCountry="EG"
+                                            labels={phoneLabels[isAr ? "ar" : "en"]}
+                                            countrySelectProps={{ "aria-label": t("مقدمة الدولة", "Country calling code") }}
+                                            value={whatsapp || undefined}
+                                            onChange={(value) => { setWhatsapp(value ?? ""); setErrors((p) => ({ ...p, whatsapp: undefined })); }}
+                                            className="rounded-xl border border-[#E2E8F0] bg-white px-4 py-3 text-sm text-[#0F172A] transition-all focus-within:border-[#0EA5E9] focus-within:ring-2 focus-within:ring-[#0EA5E9]/30 [&_.PhoneInputInput]:bg-transparent [&_.PhoneInputInput]:outline-none [&_.PhoneInputInput::placeholder]:text-[#94A3B8]"
+                                            placeholder={t("رقم الواتساب", "WhatsApp number")}
+                                            dir="ltr"
+                                            autoComplete="tel"
+                                            aria-invalid={Boolean(errors.whatsapp)}
+                                            aria-describedby={errors.whatsapp ? "approval-whatsapp-error" : undefined}
+                                        />
+                                        {errors.whatsapp && <p id="approval-whatsapp-error" className={errorClass}>{errors.whatsapp}</p>}
                                     </div>
                                     <div>
                                         <label htmlFor="approval-email" className={labelClass}>{t("البريد الإلكتروني", "Email")} <span className="text-[#94A3B8] font-normal">{t("(اختياري)", "(Optional)")}</span></label>
@@ -1035,7 +1093,7 @@ export default function AirportCoordination() {
                                         className="flex w-full items-center justify-center gap-2.5 rounded-xl bg-sky-700 px-6 py-3 text-sm font-bold text-white shadow-sm transition-colors hover:bg-sky-800 disabled:bg-slate-400"
                                     >
                                         {loading ? <LoaderCircle className="size-5 animate-spin" aria-hidden="true" /> : <CreditCard className="size-5" aria-hidden="true" />}
-                                        {loading ? t("جارٍ تجهيز الدفع…", "Preparing checkout…") : t("المتابعة للدفع عبر Kashier", "Continue to Kashier payment")}
+                                        {loading ? t("جارٍ تجهيز الدفع…", "Preparing checkout…") : t("المتابعة للدفع", "Continue to payment")}
                                     </button>
                                     <p className="text-center text-xs leading-snug text-slate-600">
                                         {t("ستنتقل إلى صفحة الدفع لإتمام طلبك.", "You’ll continue to the hosted checkout to pay.")}
