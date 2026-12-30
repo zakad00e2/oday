@@ -45,7 +45,7 @@ const securityApprovalLegalContent: Record<LegalLocale, SecurityApprovalLegalCon
         {
           title: "5. صلاحية الموافقة",
           bullets: [
-            "الموافقة الأمنية صالحة لمدة محددة، عادةً 3 شهور ما لم يُذكر غير ذلك.",
+            "الموافقة الأمنية صالحة لمدة 90 يوماً من تاريخ تقديم الطلب.",
             "في حال عدم السفر خلال فترة الصلاحية، تُعتبر الموافقة لاغية دون أي استرداد.",
           ],
         },
@@ -168,7 +168,7 @@ const securityApprovalLegalContent: Record<LegalLocale, SecurityApprovalLegalCon
         {
           title: "5. Approval Validity",
           bullets: [
-            "The security approval is valid for a limited period, usually 3 months unless otherwise stated.",
+            "The security approval is valid for 90 days from the date the application is submitted.",
             "If the customer does not travel within the validity period, the approval becomes void without any refund.",
           ],
         },

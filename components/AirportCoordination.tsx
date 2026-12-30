@@ -1,18 +1,23 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
+import { CreditCard, LoaderCircle } from "lucide-react";
 import { useI18n } from "@/lib/i18n/dictionary-context";
 import Link from "next/link";
 import {
-    buildWhatsAppMessage,
-    buildWhatsAppUrl,
-    AirportFormData,
-} from "@/lib/whatsapp-message";
+    APPROVAL_PASSPORT_ACCEPT,
+    approvalPassportIssue,
+    listApprovalCatalog,
+    SecurityApprovalServiceError,
+    startApprovalCheckout,
+    type ApprovalCatalogEntry,
+    type ApprovalCatalogKind,
+    type ApprovalServiceType,
+} from "@/lib/security-approval-service";
+import { SECURITY_APPROVAL_DEMO, SECURITY_APPROVAL_DEMO_DOCUMENT } from "@/lib/security-approval-demo";
 import { formatPrice, formatPriceWithSign } from "@/lib/currency";
-import { listApprovalCatalog, type ApprovalCatalogEntry, type ApprovalCatalogKind } from "@/lib/security-approval-service";
 
 /* ─── Types ──────────────────────────────────────────────────── */
-type ServiceType = "24h" | "72h" | null;
 type AirlineChoice = "egyptair" | "other";
 
 interface FormErrors {
@@ -23,8 +28,12 @@ interface FormErrors {
     airline?: string;
     otherAirline?: string;
     customAirlineName?: string;
+    flightTicketNumber?: string;
     fullName?: string;
     whatsapp?: string;
+    email?: string;
+    passport?: string;
+    extraPassport?: string;
     agreement?: string;
 }
 
@@ -226,6 +235,7 @@ function useApprovalOptions(kind: ApprovalCatalogKind) {
 
     function retry() {
         setFailed(false);
+        setEntries(null);
         setAttempt((value) => value + 1);
     }
 
@@ -261,9 +271,12 @@ export default function AirportCoordination() {
 
     // ── Document type
     const [nationalityId, setNationalityId] = useState("");
+    const [passport, setPassport] = useState<File | null>(null);
+    const [extraPassport, setExtraPassport] = useState<File | null>(null);
+    const extraPassportInput = useRef<HTMLInputElement>(null);
 
     // ── Service type
-    const [serviceType, setServiceType] = useState<ServiceType>(null);
+    const [serviceType, setServiceType] = useState<ApprovalServiceType | null>(null);
 
     // ── Arrival details
     const [country, setCountry] = useState("");
@@ -274,6 +287,8 @@ export default function AirportCoordination() {
     const [airlineChoice, setAirlineChoice] = useState<AirlineChoice | null>(null);
     const [otherAirlineId, setOtherAirlineId] = useState("");
     const [customAirlineName, setCustomAirlineName] = useState("");
+    const [flightTicketNumber, setFlightTicketNumber] = useState("");
+    const [noFlightTicket, setNoFlightTicket] = useState(false);
 
     // ── Contact
     const [fullName, setFullName] = useState("");
@@ -283,10 +298,13 @@ export default function AirportCoordination() {
 
     // ── State
     const [agreedToPolicies, setAgreedToPolicies] = useState(false);
-    const [errors, setErrors] = useState<FormErrors & { agreement?: string }>({});
+    const [errors, setErrors] = useState<FormErrors>({});
     const [loading, setLoading] = useState(false);
-    const [showConfirmModal, setShowConfirmModal] = useState(false);
-    const [whatsappUrl, setWhatsappUrl] = useState("");
+    const [checkoutError, setCheckoutError] = useState("");
+    const checkoutController = useRef<AbortController | null>(null);
+    const checkoutAttempt = useRef<{ key: string; fields: string; passport: File; extraPassport: File | null } | null>(null);
+
+    useEffect(() => () => checkoutController.current?.abort(), []);
 
     const nationalities = useApprovalOptions("nationality");
     const airlines = useApprovalOptions("airline");
@@ -322,13 +340,14 @@ export default function AirportCoordination() {
 
     const total = selectedNationality && serviceType ? basePrice + extraFee : 0;
 
-    /* ─── Airline display name ─────────────────────────────────── */
-    const resolvedAirlineName = selectedAirline
-        ? selectedAirline.key === "other" ? customAirlineName.trim() : t(selectedAirline.labelAr, selectedAirline.labelEn)
-        : "";
+    const passportErrors = {
+        missing: t("يرجى إرفاق جواز السفر أو وثيقة السفر", "Please attach your passport or travel document"),
+        type: t("اختر ملفاً بصيغة JPG أو PNG أو PDF", "Choose a JPG, PNG, or PDF file"),
+        size: t("الحد الأقصى لحجم الملف 10 ميغابايت", "The file must be 10 MB or smaller"),
+    };
 
     /* ─── Validation ───────────────────────────────────────────── */
-    function validate(): boolean {
+    function validate(invalidEmail: boolean): boolean {
         const errs: FormErrors = {};
 
         if (!selectedNationality) errs.nationalityId = t("يرجى اختيار الجنسية", "Please select a nationality");
@@ -344,9 +363,20 @@ export default function AirportCoordination() {
         } else if (selectedAirline?.key === "other" && !customAirlineName.trim()) {
             errs.customAirlineName = t("يرجى كتابة اسم شركة الطيران", "Please enter the airline name");
         }
+        if (!noFlightTicket && !flightTicketNumber.trim()) {
+            errs.flightTicketNumber = t(
+                "أدخل رقم التذكرة المؤكدة أو اختر «لا توجد تذكرة طيران بعد».",
+                "Enter your confirmed ticket number or select “I don’t have a flight ticket yet.”",
+            );
+        }
 
         if (!fullName.trim()) errs.fullName = t("يرجى إدخال الاسم الكامل", "Please enter your full name");
         if (!whatsapp.trim()) errs.whatsapp = t("يرجى إدخال رقم الواتساب", "Please enter your WhatsApp number");
+        if (invalidEmail) errs.email = t("يرجى إدخال بريد إلكتروني صالح", "Please enter a valid email address");
+        const passportIssue = approvalPassportIssue(passport);
+        if (passportIssue) errs.passport = passportErrors[passportIssue];
+        const extraPassportIssue = extraPassport && approvalPassportIssue(extraPassport);
+        if (extraPassportIssue) errs.extraPassport = passportErrors[extraPassportIssue];
         if (!agreedToPolicies) errs.agreement = t("يجب الموافقة على الشروط والأحكام للاستمرار", "You must agree to the terms to continue");
 
         setErrors(errs);
@@ -354,38 +384,81 @@ export default function AirportCoordination() {
     }
 
     /* ─── Submit ───────────────────────────────────────────────── */
-    function handleSubmit(e: React.FormEvent) {
+    async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
         e.preventDefault();
-        if (!validate()) return;
+        if (checkoutController.current) return;
+        const emailInput = e.currentTarget.elements.namedItem("email") as HTMLInputElement;
+        const valid = validate(emailInput.validity.typeMismatch);
+        if (!valid || !selectedAirline || !passport || !serviceType) {
+            setCheckoutError(t("راجع الحقول المشار إليها قبل المتابعة.", "Review the highlighted fields before continuing."));
+            return;
+        }
 
-        setLoading(true);
-
-        const formData: AirportFormData = {
-            nationalityId,
-            nationalityLabel: selectedNationalityLabel,
-            serviceType: serviceType!,
-            basePrice,
-            airlineName: resolvedAirlineName,
-            extraFee,
-            total,
-            country: country.trim(),
-            airport: airport.trim(),
+        const fields = {
+            nationalityKey: nationalityId,
+            airlineKey: selectedAirline.key,
+            customAirlineName: selectedAirline.key === "other" ? customAirlineName.trim() : "",
+            flightTicketNumber: noFlightTicket ? null : flightTicketNumber.trim(),
+            serviceType,
+            departureCountry: country.trim(),
+            departureAirport: airport.trim(),
             travelDate,
             fullName: fullName.trim(),
-            whatsappNumber: whatsapp.trim(),
+            whatsapp: whatsapp.trim(),
             email: email.trim(),
             notes: notes.trim(),
+            lang,
+            expectedAmount: total.toFixed(2),
         };
-
-        const message = buildWhatsAppMessage(formData, lang);
-        const url = buildWhatsAppUrl(message);
-
-        // Small delay to feel natural
-        setTimeout(() => {
-            setWhatsappUrl(url);
-            setShowConfirmModal(true);
-            setLoading(false);
-        }, 600);
+        const fieldSnapshot = JSON.stringify(fields);
+        const controller = new AbortController();
+        checkoutController.current = controller;
+        setCheckoutError("");
+        setLoading(true);
+        try {
+            if (checkoutAttempt.current?.fields !== fieldSnapshot ||
+                checkoutAttempt.current.passport !== passport ||
+                checkoutAttempt.current.extraPassport !== extraPassport) {
+                checkoutAttempt.current = { key: crypto.randomUUID(), fields: fieldSnapshot, passport, extraPassport };
+            }
+            const sessionUrl = await startApprovalCheckout(
+                { ...fields, passport, extraPassport }, checkoutAttempt.current.key, controller.signal,
+            );
+            if (!controller.signal.aborted) window.location.assign(sessionUrl);
+        } catch (error) {
+            if (controller.signal.aborted) return;
+            const serviceError = error instanceof SecurityApprovalServiceError ? error : null;
+            if (serviceError?.code === "PRICE_CHANGED" || serviceError?.code === "OPTION_UNAVAILABLE") {
+                checkoutAttempt.current = null;
+                nationalities.retry();
+                airlines.retry();
+                setCheckoutError(serviceError.code === "PRICE_CHANGED" ? t(
+                    "تغيّر السعر. راجع الإجمالي المحدّث قبل المتابعة.",
+                    "The price changed. Review the updated total before continuing.",
+                ) : t(
+                    "أحد خيارات الطلب لم يعد متاحاً. راجع الخيارات المحدّثة قبل المتابعة.",
+                    "An option is no longer available. Review the updated options before continuing.",
+                ));
+            } else if (serviceError?.status === 413) {
+                setCheckoutError(t("الحد الأقصى لحجم كل ملف 10 ميغابايت.", "Each file must be 10 MB or smaller."));
+            } else if (serviceError?.status === 415) {
+                setCheckoutError(t("أرفق المستندات بصيغة JPG أو PNG أو PDF.", "Attach documents in JPG, PNG, or PDF format."));
+            } else if (serviceError?.status === 429) {
+                setCheckoutError(t("تم تجاوز عدد المحاولات. انتظر دقيقة ثم حاول مجدداً.", "Too many attempts. Wait a minute and try again."));
+            } else if (serviceError?.code === "REQUEST_IN_PROGRESS") {
+                setCheckoutError(t("محاولتك قيد المعالجة. انتظر قليلاً ثم حاول مجدداً.", "Your request is being processed. Wait a moment and try again."));
+            } else if (serviceError && [404, 405, 501, 503].includes(serviceError.status)) {
+                setCheckoutError(t("الدفع الإلكتروني غير متاح حالياً.", "Online payment is currently unavailable."));
+            } else {
+                setCheckoutError(t(
+                    "تعذّر بدء الدفع. حاول مجدداً.",
+                    "We couldn’t start checkout. Please try again.",
+                ));
+            }
+        } finally {
+            checkoutController.current = null;
+            if (!controller.signal.aborted) setLoading(false);
+        }
     }
 
     /* ─── Helpers ──────────────────────────────────────────────── */
@@ -417,6 +490,15 @@ export default function AirportCoordination() {
                     </p>
                 </div>
 
+                {SECURITY_APPROVAL_DEMO && (
+                    <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                        <p>{t("هذه نسخة تجريبية. استخدم ملفاً وهمياً لتجربة الدفع دون خصم أي مبلغ.", "This is a demo. Use a sample document to try checkout without a charge.")}</p>
+                        <a href={SECURITY_APPROVAL_DEMO_DOCUMENT} download="demo-document.png" className="font-bold underline underline-offset-4">
+                            {t("تنزيل ملف تجريبي للرفع", "Download a sample file")}
+                        </a>
+                    </div>
+                )}
+
                 {/* Who needs approval note */}
                 <div className={`mb-10 bg-[#F0F9FF] border border-[#BAE6FD] rounded-2xl p-6 lg:p-8 shadow-sm ${textAlignClass}`}>
                     <h3 className="text-lg font-bold text-[#0369A1] mb-5 flex items-center gap-2">
@@ -425,7 +507,7 @@ export default function AirportCoordination() {
                         </svg>
                         {t("معلومات مهمة قبل تقديم الطلب", "Important information before submitting your request")}
                     </h3>
-                    <div className="grid md:grid-cols-3 gap-6">
+                    <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-4">
                         <div className="bg-white p-4 rounded-xl border border-[#E0F2FE] shadow-sm">
                             <h4 className="font-bold text-[#0284C7] mb-2 text-sm flex items-center gap-1.5">
                                 <span className="w-1.5 h-1.5 rounded-full bg-[#0EA5E9]"></span>
@@ -462,11 +544,24 @@ export default function AirportCoordination() {
                                 )}
                             </p>
                         </div>
+                        <div className="bg-white p-4 rounded-xl border border-[#E0F2FE] shadow-sm">
+                            <h4 className="font-bold text-[#0284C7] mb-2 text-sm flex items-center gap-1.5">
+                                <span className="w-1.5 h-1.5 rounded-full bg-[#0EA5E9]"></span>
+                                {t("صلاحية الموافقة الأمنية", "Security approval validity")}
+                            </h4>
+                            <p className="text-sm text-[#475569] leading-relaxed">
+                                {t(
+                                    "صلاحية الموافقة الأمنية 90 يوماً من تاريخ تقديم الطلب.",
+                                    "The security approval is valid for 90 days from the date the application is submitted."
+                                )}
+                            </p>
+                        </div>
                     </div>
                 </div>
 
                 {/* Layout: Form + Price Card */}
                 <form id="airport-form" onSubmit={handleSubmit} noValidate>
+                    <fieldset disabled={loading} className="min-w-0">
                     <div className="flex flex-col lg:flex-row gap-8 items-stretch">
                         {/* ── Left: Form Sections ─────────────────────── */}
                         <div className="flex-1 w-full bg-white rounded-[28px] border border-[#F3F4F6] shadow-sm overflow-hidden">
@@ -538,8 +633,8 @@ export default function AirportCoordination() {
                                         </h3>
                                         <p className="text-sm text-[#6B7280]">
                                             {t(
-                                                "معالجة الطلب وإصدار الموافقة الأمنية والتلكس خلال 48 ل 72 ساعة",
-                                                "Request processing and issuance of the security approval and telex within 48 to 72 hours."
+                                                "معالجة الطلب وإصدار الموافقة الأمنية والتلكس خلال 72 ساعة",
+                                                "Request processing and issuance of the security approval and telex within 72 hours."
                                             )}
                                         </p>
                                         <div className="mt-3 text-xl font-bold text-[#0EA5E9]">
@@ -596,25 +691,55 @@ export default function AirportCoordination() {
                             </div>
 
 
-                            {/* ─── 3. Upload Document (Removed - Only WhatsApp) ───────────────────── */}
+                            {/* ─── 3. Upload Document ───────────────────── */}
                             <div className="order-3 p-6">
                                 <h2 className="text-lg font-bold text-[#111] mb-4 flex items-center gap-2">
                                     <span className="w-7 h-7 rounded-full bg-[#0EA5E9] text-white text-xs font-bold flex items-center justify-center">3</span>
                                     {t("معلومات المستند", "Document information")}
                                 </h2>
-                                <p className="text-sm text-[#6B7280] mb-4">
-                                    {t("صورة جواز السفر أو وثيقة السفر", "Passport image or travel document")}
+                                <p id="passport-help" className="mb-3 text-xs text-slate-600">
+                                    {t("يمكن إرفاق ملفين بصيغة JPG أو PNG أو PDF، حتى 10 ميغابايت لكل ملف.", "Attach up to two JPG, PNG, or PDF files, up to 10 MB each.")}
                                 </p>
-                                <div className="mt-3 text-sm text-[#475569] leading-relaxed">
-                                    <div className="flex items-start gap-2 bg-[#F0F9FF] p-4 rounded-xl border border-[#BAE6FD]">
-                                        <svg className="w-5 h-5 text-[#0EA5E9] shrink-0 mt-0.5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                                            <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-                                        </svg>
-                                        <p>{t(
-                                            "سيُطلب منك إرسال صورة جواز السفر (أو وثيقة السفر) لاحقاً عبر محادثة الواتساب مع الموظف المختص بعد تقديم الطلب.",
-                                            "You will be asked to send a copy of your passport (or travel document) later via WhatsApp chat with the assigned agent after submitting the request."
-                                        )}</p>
-                                    </div>
+                                <div className="space-y-4">
+                                    {([
+                                        { key: "passport", id: "approval-passport", label: t("صورة جواز السفر أو وثيقة السفر", "Passport or travel document") + " *", required: true, setFile: setPassport },
+                                        { key: "extraPassport", id: "approval-extra-passport", label: t("ملف إضافي (اختياري)", "Additional file (optional)"), required: false, setFile: setExtraPassport },
+                                    ] as const).map(({ key, id, label, required, setFile }) => (
+                                        <div key={id}>
+                                            <label htmlFor={id} className={labelClass}>{label}</label>
+                                            <input
+                                                id={id}
+                                                ref={required ? undefined : extraPassportInput}
+                                                type="file"
+                                                required={required}
+                                                accept={APPROVAL_PASSPORT_ACCEPT}
+                                                aria-invalid={Boolean(errors[key])}
+                                                aria-describedby={errors[key] ? `passport-help ${id}-error` : "passport-help"}
+                                                className={inputClass + " file:me-3 file:rounded-lg file:border-0 file:bg-sky-50 file:px-3 file:py-2 file:font-semibold file:text-sky-800"}
+                                                onChange={(e) => {
+                                                    const file = e.target.files?.[0] ?? null;
+                                                    const issue = (required || file) ? approvalPassportIssue(file) : null;
+                                                    setFile(file);
+                                                    setErrors((previous) => ({ ...previous, [key]: issue ? passportErrors[issue] : undefined }));
+                                                }}
+                                            />
+                                            {errors[key] && <p id={`${id}-error`} className={errorClass}>{errors[key]}</p>}
+                                        </div>
+                                    ))}
+                                    {extraPassport && (
+                                        <button
+                                            type="button"
+                                            className="text-sm font-semibold text-sky-700 hover:underline"
+                                            onClick={() => {
+                                                if (extraPassportInput.current) extraPassportInput.current.value = "";
+                                                setExtraPassport(null);
+                                                setErrors((previous) => ({ ...previous, extraPassport: undefined }));
+                                                extraPassportInput.current?.focus();
+                                            }}
+                                        >
+                                            {t("إزالة الملف الإضافي", "Remove additional file")}
+                                        </button>
+                                    )}
                                 </div>
                             </div>
 
@@ -754,17 +879,51 @@ export default function AirportCoordination() {
                                     </div>
                                 )}
 
-                                {/* Note */}
-                                <div className="mt-6 flex items-start gap-3 px-5 py-4 rounded-xl bg-[#F0F9FF] border border-[#E0F2FE]">
-                                    <svg className="w-5 h-5 text-[#0EA5E9] shrink-0 mt-0.5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                                        <path strokeLinecap="round" strokeLinejoin="round" d="M11.25 11.25l.041-.02a.75.75 0 011.063.852l-.708 2.836a.75.75 0 001.063.853l.041-.021M21 12a9 9 0 11-18 0 9 9 0 0118 0zm-9-3.75h.008v.008H12V8.25z" />
-                                    </svg>
-                                    <p className="text-sm text-[#334155] leading-relaxed font-medium">
-                                        {t(
-                                            "يفضّل تأكيد حجز تذكرة الطيران بعد إبلاغكم بصدور الموافقة الأمنية، ثم إرسال التذكرة المؤكدة إلى الموظف المختص الذي يتابع طلبكم.",
-                                            "Please confirm your flight booking after we notify you that the security approval has been issued, then send the confirmed ticket to the assigned agent handling your request."
+                                <div className="mt-6 space-y-3">
+                                    <div>
+                                        <label htmlFor="approval-flight-ticket" className={labelClass}>
+                                            {t("رقم تذكرة الطيران المؤكدة", "Confirmed flight ticket number")}
+                                        </label>
+                                        <input
+                                            id="approval-flight-ticket"
+                                            type="text"
+                                            dir="auto"
+                                            value={flightTicketNumber}
+                                            disabled={noFlightTicket}
+                                            required={!noFlightTicket}
+                                            aria-invalid={Boolean(errors.flightTicketNumber)}
+                                            aria-describedby={errors.flightTicketNumber ? "approval-flight-ticket-error" : undefined}
+                                            onChange={(e) => {
+                                                setFlightTicketNumber(e.target.value);
+                                                setErrors((p) => ({ ...p, flightTicketNumber: undefined }));
+                                            }}
+                                            className={inputClass + " disabled:opacity-60"}
+                                        />
+                                        {errors.flightTicketNumber && (
+                                            <p id="approval-flight-ticket-error" className={errorClass}>{errors.flightTicketNumber}</p>
                                         )}
-                                    </p>
+                                    </div>
+                                    <label className="flex items-start gap-2 text-sm font-medium text-slate-900">
+                                        <input
+                                            type="checkbox"
+                                            checked={noFlightTicket}
+                                            className="mt-0.5 size-4 shrink-0 accent-sky-600"
+                                            aria-describedby={noFlightTicket ? "approval-flight-ticket-note" : undefined}
+                                            onChange={(e) => {
+                                                setNoFlightTicket(e.target.checked);
+                                                setErrors((p) => ({ ...p, flightTicketNumber: undefined }));
+                                            }}
+                                        />
+                                        {t("لا توجد تذكرة طيران بعد", "I don’t have a flight ticket yet")}
+                                    </label>
+                                    {noFlightTicket && (
+                                        <p id="approval-flight-ticket-note" className="rounded-xl border border-[#E0F2FE] bg-[#F0F9FF] px-5 py-4 text-sm font-medium leading-relaxed text-[#334155]">
+                                            {t(
+                                                "في حال عدم توفر تذكرة طيران وقت تقديم الطلب، يمكن إرسالها لاحقاً إلى الموظف المختص خلال مدة صلاحية الموافقة الأمنية (90 يوماً)، على أن يتم إرسالها قبل موعد السفر بـ 72 ساعة على الأقل، لاستكمال إجراءات طباعة التيلكس.",
+                                                "If you don’t have a flight ticket when you apply, you can send it later to the assigned agent within the security approval’s 90-day validity period. Send it at least 72 hours before travel so the agent can complete the telex printing process.",
+                                            )}
+                                        </p>
+                                    )}
                                 </div>
                             </div>
 
@@ -786,8 +945,9 @@ export default function AirportCoordination() {
                                         {errors.whatsapp && <p className={errorClass}>{errors.whatsapp}</p>}
                                     </div>
                                     <div>
-                                        <label className={labelClass}>{t("البريد الإلكتروني", "Email")} <span className="text-[#94A3B8] font-normal">{t("(اختياري)", "(Optional)")}</span></label>
-                                        <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} className={inputClass} placeholder="email@example.com" dir="ltr" />
+                                        <label htmlFor="approval-email" className={labelClass}>{t("البريد الإلكتروني", "Email")} <span className="text-[#94A3B8] font-normal">{t("(اختياري)", "(Optional)")}</span></label>
+                                        <input id="approval-email" name="email" type="email" value={email} onChange={(e) => { setEmail(e.target.value); setErrors((p) => ({ ...p, email: undefined })); }} className={inputClass} placeholder="email@example.com" dir="ltr" aria-invalid={Boolean(errors.email)} aria-describedby={errors.email ? "approval-email-error" : undefined} />
+                                        {errors.email && <p id="approval-email-error" className={errorClass}>{errors.email}</p>}
                                     </div>
                                     <div className="sm:col-span-2">
                                         <label className={labelClass}>{t("ملاحظات إضافية", "Additional notes")} <span className="text-[#94A3B8] font-normal">{t("(اختياري)", "(Optional)")}</span></label>
@@ -872,23 +1032,15 @@ export default function AirportCoordination() {
                                     <button
                                         type="submit"
                                         disabled={loading || !agreedToPolicies}
-                                        className={`w-full flex items-center justify-center gap-2.5 text-white rounded-xl px-6 py-3 text-sm font-bold shadow-md transition-all duration-200 ${
-                                            agreedToPolicies
-                                                ? "bg-[#25D366] hover:bg-[#1da851] active:scale-[0.98] cursor-pointer"
-                                                : "bg-gray-400 cursor-not-allowed"
-                                        } disabled:opacity-60`}
+                                        className="flex w-full items-center justify-center gap-2.5 rounded-xl bg-sky-700 px-6 py-3 text-sm font-bold text-white shadow-sm transition-colors hover:bg-sky-800 disabled:bg-slate-400"
                                     >
-                                        {loading ? (
-                                            <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                                        ) : (
-                                            <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 24 24"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z" /></svg>
-                                        )}
-                                        {loading ? t("جاري الإرسال...", "Sending...") : t("إرسال عبر واتساب", "Send via WhatsApp")}
+                                        {loading ? <LoaderCircle className="size-5 animate-spin" aria-hidden="true" /> : <CreditCard className="size-5" aria-hidden="true" />}
+                                        {loading ? t("جارٍ تجهيز الدفع…", "Preparing checkout…") : t("المتابعة للدفع عبر Kashier", "Continue to Kashier payment")}
                                     </button>
-
-                                    <p className="text-[10px] text-[#94A3B8] text-center leading-snug">
-                                        {t("سيتم توجيهك إلى واتساب لإتمام الحجز", "You will be redirected to WhatsApp to complete the booking")}
+                                    <p className="text-center text-xs leading-snug text-slate-600">
+                                        {t("ستنتقل إلى صفحة الدفع لإتمام طلبك.", "You’ll continue to the hosted checkout to pay.")}
                                     </p>
+                                    {checkoutError && <p className="text-sm font-medium text-red-700" role="alert">{checkoutError}</p>}
                                 </div>
 
                                 {/* Important Notes */}
@@ -903,8 +1055,8 @@ export default function AirportCoordination() {
                                         <li className={`relative ${noteItemPaddingClass}`}>
                                             <span className={`absolute ${noteItemBulletClass} top-1.5 w-1.5 h-1.5 rounded-full bg-amber-500`}></span>
                                             {t(
-                                                "الموافقة الأمنية صالحة للسفر لمرة واحدة فقط خلال مدة أقصاها 3 أشهر من تاريخ إصدارها.",
-                                                "The security approval is valid for one trip only and up to 3 months from the issue date."
+                                                "الموافقة الأمنية صالحة للسفر لمرة واحدة فقط خلال 90 يوماً من تاريخ تقديم الطلب.",
+                                                "The security approval is valid for one trip only within 90 days from the date the application is submitted."
                                             )}
                                         </li>
                                         <li className={`relative ${noteItemPaddingClass}`}>
@@ -933,53 +1085,9 @@ export default function AirportCoordination() {
                             </div>
                         </div>
                     </div>
+                    </fieldset>
                 </form>
             </div>
-
-            {/* ─── Confirmation Modal ─────────────────────────── */}
-            {showConfirmModal && (
-                <div className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setShowConfirmModal(false)}>
-                    <div className="bg-white rounded-2xl max-w-md w-full p-8 text-center shadow-2xl" onClick={(e) => e.stopPropagation()}>
-                        <div className="w-16 h-16 rounded-full bg-[#25D366]/10 text-[#25D366] flex items-center justify-center mx-auto mb-5">
-                            <svg className="w-8 h-8" fill="currentColor" viewBox="0 0 24 24"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z" /></svg>
-                        </div>
-                        <h3 className="text-xl font-bold text-[#111] mb-3">{t("تم تجهيز طلبك!", "Your request is ready!")}</h3>
-                        <p className="text-sm text-[#6B7280] leading-relaxed mb-2">
-                            {t("سيتم فتح واتساب لإرسال تفاصيل الحجز.", "WhatsApp will open so you can send the booking details.")}
-                        </p>
-                        <div className={`bg-amber-50 border border-amber-200 rounded-xl p-4 mb-6 ${textAlignClass}`}>
-                            <p className="text-sm font-semibold text-amber-800 mb-1 flex items-center gap-1.5">
-                                <svg className="w-4 h-4 text-amber-500 shrink-0" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z" /></svg>
-                                {t("خطوة مهمة", "Important step")}
-                            </p>
-                            <p className="text-xs text-amber-700 leading-relaxed">
-                                {t("بعد فتح واتساب وإرسال الرسالة، قم بإرسال صورة جواز السفر أو الوثيقة في ", "After WhatsApp opens and you send the message, please send the passport or document image in ")}
-                                <strong>{t("نفس المحادثة", "the same chat")}</strong>
-                                .
-                            </p>
-                        </div>
-                        <div className="flex flex-col gap-3">
-                            <a
-                                href={whatsappUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="flex items-center justify-center gap-2.5 bg-[#25D366] text-white rounded-xl px-6 py-3.5 text-sm font-bold hover:bg-[#1da851] transition-all shadow-md"
-                            >
-                                <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 24 24"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z" /></svg>
-                                {t("فتح واتساب وإرسال الطلب", "Open WhatsApp and send the request")}
-                            </a>
-                            <button
-                                type="button"
-                                onClick={() => setShowConfirmModal(false)}
-                                className="text-sm text-[#6B7280] hover:text-[#111] transition-colors py-2"
-                            >
-                                {t("إغلاق", "Close")}
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            )}
-
 
         </section>
     );

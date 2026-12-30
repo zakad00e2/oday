@@ -1,5 +1,8 @@
 "use client";
 
+import SecurityApprovalRequests from "@/components/admin/SecurityApprovalRequests";
+import { SECURITY_APPROVAL_DEMO } from "@/lib/security-approval-demo";
+
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Globe, Pencil, Plane, Plus, Trash2, X } from "lucide-react";
 import { formatPriceCode } from "@/lib/currency";
@@ -304,8 +307,14 @@ export default function SecurityApprovalsPage() {
     <div className="w-full" dir="rtl">
       <header className="mb-6">
         <h1 className="mb-2 text-2xl font-bold text-[#111] sm:text-3xl">الموافقات الأمنية</h1>
-        <p className="text-sm text-slate-600">إدارة الجنسيات وشركات الطيران وأسعارها في نموذج الموافقات الأمنية.</p>
+        <p className="text-sm text-slate-600">متابعة طلبات العملاء وإدارة خيارات الخدمة وأسعارها.</p>
       </header>
+      {SECURITY_APPROVAL_DEMO && (
+        <p className="mb-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          هذه نسخة تجريبية. الطلبات والملفات مؤقتة وتُحذف عند إيقاف خادم التجربة.
+        </p>
+      )}
+      <SecurityApprovalRequests />
       <div className="grid items-start gap-5 xl:grid-cols-2">
         <CatalogSection kind="nationality" />
         <CatalogSection kind="airline" />

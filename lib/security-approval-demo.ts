@@ -1,0 +1,8 @@
+export const SECURITY_APPROVAL_DEMO =
+  process.env.NODE_ENV === "development" &&
+  process.env.NEXT_PUBLIC_SECURITY_APPROVAL_DEMO === "true";
+
+export const SECURITY_APPROVAL_DEMO_API_ORIGIN = "http://localhost:3101";
+
+export const SECURITY_APPROVAL_DEMO_DOCUMENT =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAYCAIAAAAUMWhjAAAAMklEQVR42mNgzlxIU8QwasGoBZRb8O7Hf5qiUQtIsyBh6S9caNSCUQtGjAWjRcXwtAAAJRbRq6dx/WgAAAAASUVORK5CYII=";

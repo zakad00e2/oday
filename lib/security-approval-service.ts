@@ -1,5 +1,6 @@
 import { AIRLINES, NATIONALITY_OPTIONS } from "./airport-config";
 import { broadcastUnauthorizedSession, createAuthorizedHeaders } from "./auth-service";
+import { SECURITY_APPROVAL_DEMO, SECURITY_APPROVAL_DEMO_API_ORIGIN } from "./security-approval-demo";
 
 export const SECURITY_APPROVAL_API_BASE =
   process.env.NEXT_PUBLIC_SECURITY_APPROVAL_API_BASE ??
@@ -72,7 +73,7 @@ const legacyEntries: Record<ApprovalCatalogKind, ApprovalCatalogEntry[]> = {
 };
 
 export class SecurityApprovalServiceError extends Error {
-  constructor(message: string, public status: number) {
+  constructor(message: string, public status: number, public code?: string) {
     super(message);
     this.name = "SecurityApprovalServiceError";
   }
@@ -104,9 +105,9 @@ function mapRecord(record: ApiRecord, managed: boolean): ApprovalCatalogEntry {
   };
 }
 
-async function requestJson<T>(path: string, init: RequestInit, admin: boolean): Promise<T> {
-  const headers = admin ? createAuthorizedHeaders() : new Headers();
-  if (init.body) headers.set("Content-Type", "application/json");
+async function requestApproval(path: string, init: RequestInit, admin: boolean): Promise<Response> {
+  const headers = admin ? createAuthorizedHeaders(init.headers) : new Headers(init.headers);
+  if (typeof init.body === "string") headers.set("Content-Type", "application/json");
 
   const response = await fetch(SECURITY_APPROVAL_API_BASE + path, {
     ...init,
@@ -117,20 +118,27 @@ async function requestJson<T>(path: string, init: RequestInit, admin: boolean): 
   if (response.status === 401 && headers.has("Authorization")) {
     broadcastUnauthorizedSession();
   }
+  return response;
+}
 
+async function requestJson<T>(path: string, init: RequestInit, admin: boolean): Promise<T> {
+  const response = await requestApproval(path, init, admin);
   const body = await response.text();
   const isJson = response.headers.get("content-type")?.includes("json");
   if (response.ok) return (body && isJson ? JSON.parse(body) : body || undefined) as T;
 
   let message = "تعذّر إكمال الطلب (" + response.status + ")";
+  let code: string | undefined;
   if (body && isJson) {
-    const detail = JSON.parse(body)?.message;
+    const error = JSON.parse(body);
+    const detail = error?.message;
+    if (typeof error?.code === "string") code = error.code;
     if (typeof detail === "string" && detail) message = detail;
     if (Array.isArray(detail) && detail.every((item) => typeof item === "string")) {
       message = detail.join("، ") || message;
     }
   }
-  throw new SecurityApprovalServiceError(message, response.status);
+  throw new SecurityApprovalServiceError(message, response.status, code);
 }
 
 export async function listApprovalCatalog(
@@ -189,4 +197,164 @@ export async function saveApprovalCatalogEntry(
 
 export async function deleteApprovalCatalogEntry(kind: ApprovalCatalogKind, id: string): Promise<void> {
   await requestJson(pricingPaths[kind] + "/" + encodeURIComponent(id), { method: "DELETE" }, true);
+}
+
+const passportExtensions = new Map([
+  ["image/jpeg", "jpg"],
+  ["image/png", "png"],
+  ["application/pdf", "pdf"],
+]);
+const passportMaxBytes = 10 * 1024 * 1024;
+
+export const APPROVAL_PASSPORT_ACCEPT = Array.from(passportExtensions.keys()).join(",");
+
+export function approvalPassportExtension(type: string): string | undefined {
+  return passportExtensions.get(type);
+}
+
+export function approvalPassportIssue(file: Pick<File, "type" | "size"> | null): "missing" | "type" | "size" | null {
+  if (!file?.size) return "missing";
+  if (!passportExtensions.has(file.type)) return "type";
+  if (file.size > passportMaxBytes) return "size";
+  return null;
+}
+
+export type ApprovalServiceType = "24h" | "72h";
+
+export interface ApprovalCheckoutInput {
+  nationalityKey: string;
+  airlineKey: string;
+  customAirlineName: string;
+  flightTicketNumber: string | null;
+  serviceType: ApprovalServiceType;
+  departureCountry: string;
+  departureAirport: string;
+  travelDate: string;
+  fullName: string;
+  whatsapp: string;
+  email: string;
+  notes: string;
+  lang: "ar" | "en";
+  expectedAmount: string;
+  passport: File;
+  extraPassport?: File | null;
+}
+
+export async function startApprovalCheckout(
+  input: ApprovalCheckoutInput, idempotencyKey: string, signal?: AbortSignal,
+): Promise<string> {
+  const body = new FormData();
+  const fields = {
+    nationality: toApiKey(input.nationalityKey),
+    airline: toApiKey(input.airlineKey),
+    custom_airline_name: input.customAirlineName,
+    service_type: input.serviceType,
+    departure_country: input.departureCountry,
+    departure_airport: input.departureAirport,
+    travel_date: input.travelDate,
+    full_name: input.fullName,
+    whatsapp: input.whatsapp,
+    email: input.email,
+    notes: input.notes,
+    lang: input.lang,
+    expected_amount: input.expectedAmount,
+    expected_currency: "USD",
+    agreed_to_policies: "true",
+  };
+  for (const [name, value] of Object.entries(fields)) {
+    if (value) body.set(name, value);
+  }
+  body.set("flight_ticket_number", input.flightTicketNumber ?? "");
+  body.set("passport", input.passport);
+  if (input.extraPassport) body.set("passport_extra", input.extraPassport);
+
+  const timeout = AbortSignal.timeout(45_000);
+  const payload = await requestJson<{ sessionUrl?: unknown }>("/requests", {
+    method: "POST",
+    headers: { "Idempotency-Key": idempotencyKey },
+    body,
+    redirect: "error",
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+  }, false);
+  const sessionUrl = payload?.sessionUrl;
+  const url = typeof sessionUrl === "string" && URL.canParse(sessionUrl) ? new URL(sessionUrl) : null;
+  if (!url || url.username || url.password) throw new Error("Invalid Kashier checkout URL");
+  const isHosted = url.origin === "https://payments.kashier.io" && (
+    /^\/session\/[\w-]+\/?$/.test(url.pathname) ||
+    (/^\/sessions\/[\w-]+\/?$/.test(url.pathname) && url.hash.length > 1)
+  );
+  const isLocalDemo = SECURITY_APPROVAL_DEMO && typeof window !== "undefined" &&
+    ["localhost", "127.0.0.1"].includes(window.location.hostname) &&
+    url.origin === SECURITY_APPROVAL_DEMO_API_ORIGIN && /^\/demo-kashier\/session\/[\w-]+$/.test(url.pathname);
+  if (!isHosted && !isLocalDemo) {
+    throw new Error("Invalid Kashier checkout URL");
+  }
+  return url.href;
+}
+
+const approvalPaymentStatuses = ["pending", "paid", "failed", "expired"] as const;
+export type ApprovalPaymentStatus = (typeof approvalPaymentStatuses)[number];
+
+export function isApprovalPaymentStatus(status: unknown): status is ApprovalPaymentStatus {
+  return approvalPaymentStatuses.some((value) => value === status);
+}
+
+export function isApprovalTrackingToken(token: string): boolean {
+  return /^[A-Za-z0-9_-]{32,128}$/.test(token);
+}
+
+export async function getApprovalPaymentStatus(token: string, signal?: AbortSignal): Promise<ApprovalPaymentStatus> {
+  if (!isApprovalTrackingToken(token)) throw new Error("Invalid payment reference");
+  const payload = await requestJson<{ status?: unknown }>("/payments/" + token, {
+    method: "GET", signal, redirect: "error",
+  }, false);
+  if (!isApprovalPaymentStatus(payload?.status)) throw new Error("Invalid payment status");
+  return payload.status;
+}
+
+export interface ApprovalRequest {
+  id: string;
+  created_at: string;
+  full_name: string;
+  whatsapp: string;
+  email: string | null;
+  nationality_label: string;
+  service_type: ApprovalServiceType;
+  departure_country: string;
+  departure_airport: string;
+  travel_date: string | null;
+  airline_label: string;
+  flight_ticket_number?: string | null;
+  notes: string | null;
+  amount: string;
+  currency: string;
+  payment_status: ApprovalPaymentStatus;
+  has_passport: boolean;
+  has_extra_passport?: boolean;
+}
+
+export const APPROVAL_REQUEST_PAGE_SIZE = 20;
+
+export async function listApprovalRequests(page: number, signal?: AbortSignal): Promise<{ data: ApprovalRequest[]; total: number }> {
+  const payload = await requestJson<{ data: ApprovalRequest[]; total: number }>(
+    `/admin/requests?page=${page}&limit=${APPROVAL_REQUEST_PAGE_SIZE}`,
+    { method: "GET", signal, redirect: "error" },
+    true,
+  );
+  if (!Array.isArray(payload?.data) || !Number.isSafeInteger(payload.total) || payload.total < 0) {
+    throw new Error("Invalid security approval requests");
+  }
+  return payload;
+}
+
+export async function getApprovalPassport(id: string, signal?: AbortSignal, document: 1 | 2 = 1): Promise<Blob> {
+  const query = document === 2 ? "?document=2" : "";
+  const response = await requestApproval(`/admin/requests/${encodeURIComponent(id)}/passport${query}`, {
+    method: "GET", signal, redirect: "error",
+  }, true);
+  if (!response.ok) throw new SecurityApprovalServiceError("Unable to download passport", response.status);
+  if (!passportExtensions.has(response.headers.get("Content-Type") ?? "")) throw new Error("Invalid passport type");
+  const file = await response.blob();
+  if (approvalPassportIssue(file)) throw new Error("Invalid passport file");
+  return file;
 }

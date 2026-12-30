@@ -17,6 +17,11 @@ const {
   deleteApprovalCatalogEntry,
   normalizeApprovalKey,
   SecurityApprovalServiceError,
+  startApprovalCheckout,
+  getApprovalPaymentStatus,
+  listApprovalRequests,
+  getApprovalPassport,
+  approvalPassportIssue,
 } = require("../lib/security-approval-service.ts");
 
 function mockRequests(t, handler) {
@@ -134,4 +139,116 @@ test("new keys are normalized consistently with existing aliases", () => {
   assert.equal(normalizeApprovalKey("  Air Côte d’Ivoire  "), "air-cote-d-ivoire");
   assert.equal(normalizeApprovalKey("Qatar Airways"), "qatar");
   assert.equal(normalizeApprovalKey("constructor"), "constructor");
+});
+
+const checkoutInput = {
+  nationalityKey: "iraqi-document", airlineKey: "qatar", customAirlineName: "",
+  flightTicketNumber: "0771234567890",
+  serviceType: "24h", departureCountry: "Jordan", departureAirport: "AMM",
+  travelDate: "", fullName: "Sample Applicant", whatsapp: "+96200000000",
+  email: "", notes: "", lang: "en", expectedAmount: "110.75",
+  passport: new File(["example"], "passport.pdf", { type: "application/pdf" }),
+};
+const sessionUrl = "https://payments.kashier.io/session/checkout-123?mode=test";
+const trackingToken = "a".repeat(43);
+
+test("checkout submits normalized choices and the passport as multipart, using the same retry key", async (t) => {
+  const requests = mockRequests(t, () => Response.json({ sessionUrl }, { status: 201 }));
+  assert.equal(await startApprovalCheckout(checkoutInput, "attempt-1"), sessionUrl);
+  assert.equal(await startApprovalCheckout(checkoutInput, "attempt-1"), sessionUrl);
+  for (const { url, headers, body, method, redirect } of requests) {
+    assert.match(url.pathname, /\/requests$/);
+    assert.equal(method, "POST");
+    assert.equal(headers.get("Idempotency-Key"), "attempt-1");
+    assert.equal(headers.get("Content-Type"), null);
+    assert.equal(headers.get("Authorization"), null);
+    assert.equal(redirect, "error");
+    assert.equal(body.get("nationality"), "IRAQ_DOCUMENT");
+    assert.equal(body.get("airline"), "QATAR_AIRWAYS");
+    assert.equal(body.get("flight_ticket_number"), "0771234567890");
+    assert.equal(body.get("service_type"), "24h");
+    assert.equal(body.get("expected_amount"), "110.75");
+    assert.equal(body.get("expected_currency"), "USD");
+    assert.equal(body.get("agreed_to_policies"), "true");
+    assert.equal(body.get("passport").type, "application/pdf");
+    assert.equal(body.has("passport_extra"), false);
+    assert.equal(body.has("email"), false);
+    assert.equal(body.has("travel_date"), false);
+  }
+  const extraPassport = new File(["second document"], "second.png", { type: "image/png" });
+  await startApprovalCheckout({ ...checkoutInput, flightTicketNumber: null, extraPassport }, "attempt-2");
+  const body = requests.at(-1).body;
+  assert.equal(body.get("flight_ticket_number"), "");
+  assert.equal(await body.get("passport").text(), "example");
+  assert.equal(await body.get("passport_extra").text(), "second document");
+});
+
+test("checkout preserves the session credential in the current Kashier URL format", async (t) => {
+  const currentUrl = "https://payments.kashier.io/sessions/checkout-123#kcs_test_example";
+  mockRequests(t, () => Response.json({ sessionUrl: currentUrl }, { status: 201 }));
+  assert.equal(await startApprovalCheckout(checkoutInput, "attempt-1"), currentUrl);
+});
+
+test("checkout rejects invalid hosted URLs, and distinguishes a changed quote from other conflicts", async (t) => {
+  const responseUrls = [
+    "http://payments.kashier.io/session/123",
+    "https://payments.kashier.io.example.com/session/123",
+    "https://user@payments.kashier.io/session/123",
+    "https://payments.kashier.io/another-page",
+    "https://payments.kashier.io/sessions/checkout-123",
+    "http://localhost:3101/demo-kashier/session/dummy",
+  ];
+  const invalidUrlCount = responseUrls.length;
+  mockRequests(t, () => responseUrls.length
+    ? Response.json({ sessionUrl: responseUrls.shift() })
+    : Response.json({ code: "PRICE_CHANGED" }, { status: 409 }));
+  for (let index = 0; index < invalidUrlCount; index += 1) {
+    await assert.rejects(startApprovalCheckout(checkoutInput, "attempt-1"), /checkout URL/);
+  }
+  await assert.rejects(startApprovalCheckout(checkoutInput, "attempt-1"),
+    (error) => error.status === 409 && error.code === "PRICE_CHANGED");
+});
+
+test("public status accepts only recognized backend states and rejects malformed references before fetching", async (t) => {
+  const results = ["pending", "paid", "SUCCESS"];
+  const requests = mockRequests(t, () => Response.json({ status: results.shift() }));
+  assert.equal(await getApprovalPaymentStatus(trackingToken), "pending");
+  assert.equal(await getApprovalPaymentStatus(trackingToken), "paid");
+  await assert.rejects(getApprovalPaymentStatus(trackingToken), /payment status/);
+  await assert.rejects(getApprovalPaymentStatus("bad?status=paid"), /reference/);
+  assert.equal(requests.length, 3);
+  assert.match(requests[0].url.pathname, new RegExp(`/payments/${trackingToken}$`));
+  assert.equal(requests[0].headers.has("Authorization"), false);
+});
+
+test("requests and private passport downloads use admin authorization and reject unsupported documents", async (t) => {
+  const requests = mockRequests(t, ({ url }) => {
+    if (url.pathname.endsWith("/requests")) return Response.json({ data: [], total: 0 });
+    if (url.pathname.includes("unsafe")) return new Response("<html></html>", { headers: { "Content-Type": "text/html" } });
+    if (url.searchParams.get("document") === "2") return new Response("second file", { headers: { "Content-Type": "image/png" } });
+    return new Response("sample PDF", { headers: { "Content-Type": "application/pdf" } });
+  });
+  assert.deepEqual(await listApprovalRequests(2), { data: [], total: 0 });
+  assert.equal((await getApprovalPassport("request/1")).type, "application/pdf");
+  const secondFile = await getApprovalPassport("request/1", undefined, 2);
+  assert.equal(secondFile.type, "image/png");
+  assert.equal(await secondFile.text(), "second file");
+  await assert.rejects(getApprovalPassport("unsafe"), /passport/);
+  assert.equal(requests[0].url.search, "?page=2&limit=20");
+  assert.match(requests[1].url.pathname, /\/request%2F1\/passport$/);
+  assert.equal(requests[1].url.search, "");
+  assert.equal(requests[2].url.search, "?document=2");
+  for (const { headers, redirect, cache } of requests) {
+    assert.equal(headers.get("Authorization"), "Bearer admin-token");
+    assert.equal(redirect, "error");
+    assert.equal(cache, "no-store");
+  }
+});
+
+test("passport validation accepts only nonempty supported files up to 10 MiB", () => {
+  assert.equal(approvalPassportIssue(null), "missing");
+  assert.equal(approvalPassportIssue(new File([], "empty.pdf", { type: "application/pdf" })), "missing");
+  assert.equal(approvalPassportIssue(new File(["x"], "file.svg", { type: "image/svg+xml" })), "type");
+  assert.equal(approvalPassportIssue({ type: "image/jpeg", size: 10 * 1024 * 1024 + 1 }), "size");
+  assert.equal(approvalPassportIssue(checkoutInput.passport), null);
 });

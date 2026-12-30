@@ -198,7 +198,7 @@ function AdminShell({ children }: { children: React.ReactNode }) {
         </div>
       </aside>
 
-      <div className="flex-1 flex flex-col min-h-screen lg:pr-[260px]">
+      <div className="flex-1 flex min-w-0 flex-col min-h-screen lg:pr-[260px]">
         <header className="h-16 bg-white border-b border-[#E5E7EB] flex items-center justify-between px-6 sticky top-0 z-30">
           <button
             onClick={() => setSidebarOpen(true)}

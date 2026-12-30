@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Script from "next/script";
 import { Cairo, Manrope } from "next/font/google";
 import "./globals.css";
+import { SECURITY_APPROVAL_DEMO } from "@/lib/security-approval-demo";
 import {
   SITE_URL,
   SITE_NAME,
@@ -120,8 +121,9 @@ export default function RootLayout({
         suppressHydrationWarning
         className={`${cairo.variable} ${manrope.variable} antialiased`}
       >
-        <Script id="tatheer-pixel" strategy="afterInteractive">
-          {`(function (w, d, key, name, params) {
+        {!SECURITY_APPROVAL_DEMO && (
+          <Script id="tatheer-pixel" strategy="afterInteractive">
+            {`(function (w, d, key, name, params) {
   if (w.tatheer) return;
   w.tatheer = function () { (w.tatheer.q = w.tatheer.q || []).push(arguments); };
   var s = d.createElement('script');
@@ -138,7 +140,8 @@ export default function RootLayout({
   var first = d.getElementsByTagName('script')[0];
   first.parentNode.insertBefore(s, first);
 })(window, document, "pk_live_ePa4bLfxts_Ms7atNSKrrhLQ0qbDGDhF", 'page_view', {});`}
-        </Script>
+          </Script>
+        )}
         {children}
       </body>
     </html>
