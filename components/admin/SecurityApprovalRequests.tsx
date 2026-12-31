@@ -151,7 +151,7 @@ export default function SecurityApprovalRequests() {
     <section aria-labelledby="approval-requests-heading" className="mb-6 min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm shadow-slate-950/5">
       <header className="flex flex-wrap items-center justify-between gap-3 p-4 sm:px-6 sm:py-5">
         <div>
-          <h2 id="approval-requests-heading" className="text-lg font-bold text-slate-900">طلبات العملاء</h2>
+          <h1 id="approval-requests-heading" className="text-2xl font-bold text-slate-900 sm:text-3xl">طلبات العملاء</h1>
           {result && <p className="mt-1 text-sm text-slate-600">{result.total.toLocaleString("ar-EG")} طلب</p>}
         </div>
         <button type="button" className={buttonClass} disabled={!result && !error} onClick={() => load(page)}>

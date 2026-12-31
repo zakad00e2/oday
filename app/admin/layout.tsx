@@ -2,6 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
+import { ClipboardList } from "lucide-react";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
 import { AuthProvider, useAuth } from "@/lib/auth-context";
@@ -13,6 +14,7 @@ type SidebarIconKey =
   | "hotels"
   | "trips"
   | "security-approvals"
+  | "security-approval-requests"
   | "about";
 
 const sidebarLinks = [
@@ -45,6 +47,11 @@ const sidebarLinks = [
     label: "الموافقات الأمنية",
     href: "/admin/security-approvals",
     icon: "security-approvals" as const,
+  },
+  {
+    label: "طلبات العملاء",
+    href: "/admin/security-approvals/requests",
+    icon: "security-approval-requests" as const,
   },
   {
     label: "من نحن",
@@ -87,6 +94,8 @@ function renderSidebarIcon(icon: SidebarIconKey) {
           <path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
         </svg>
       );
+    case "security-approval-requests":
+      return <ClipboardList className="h-5 w-5" aria-hidden="true" />;
     case "about":
       return (
         <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth={1.8} viewBox="0 0 24 24">
