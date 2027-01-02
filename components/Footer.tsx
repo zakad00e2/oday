@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import SiteLink from "@/components/SiteLink";
 import Image from "next/image";
 import { useI18n } from "@/lib/i18n/dictionary-context";
 
@@ -153,7 +153,7 @@ export default function Footer() {
       <div className="mx-auto max-w-[1200px] px-6 pt-20 pb-10">
         <div className="grid grid-cols-1 items-start gap-x-8 gap-y-10 sm:grid-cols-2 lg:grid-cols-12 lg:gap-x-12">
           <div className="flex flex-col gap-4 lg:col-span-4">
-            <Link href={`/${lang}`} className="flex items-center gap-1">
+            <SiteLink href={`/${lang}`} className="flex items-center gap-1">
               <Image
                 src="/optimized/logo.webp"
                 alt="Oday Tourism Logo"
@@ -169,7 +169,7 @@ export default function Footer() {
                   Travel Services
                 </span>
               </div>
-            </Link>
+            </SiteLink>
             <p className="max-w-[400px] text-sm leading-relaxed text-[#6B7280]">
               {dict.footer.description}
             </p>
@@ -198,12 +198,12 @@ export default function Footer() {
             <ul className="space-y-3">
               {quickLinks.map((link) => (
                 <li key={link.href}>
-                  <Link
+                  <SiteLink
                     href={link.href}
                     className="text-sm text-[#6B7280] transition-colors duration-200 hover:text-[#111]"
                   >
                     {link.label}
-                  </Link>
+                  </SiteLink>
                 </li>
               ))}
             </ul>
@@ -216,12 +216,12 @@ export default function Footer() {
             <ul className="space-y-3">
               {policyLinks.map((link) => (
                 <li key={link.href}>
-                  <Link
+                  <SiteLink
                     href={link.href}
                     className="text-sm text-[#6B7280] transition-colors duration-200 hover:text-[#111]"
                   >
                     {link.label}
-                  </Link>
+                  </SiteLink>
                 </li>
               ))}
             </ul>

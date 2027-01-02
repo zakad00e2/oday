@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { connection } from "next/server";
 import AirportCoordination from "@/components/AirportCoordination";
 import { i18n, isValidLocale, type Locale } from "@/lib/i18n/config";
 import { buildPageMetadata } from "@/lib/seo";
@@ -24,7 +25,8 @@ export async function generateMetadata({
     });
 }
 
-export default function AirportCoordinationPage() {
+export default async function AirportCoordinationPage() {
+    await connection();
     return (
         <main className="pt-20">
             <AirportCoordination />

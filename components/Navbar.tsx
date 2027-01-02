@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import Link from "next/link";
+import SiteLink from "@/components/SiteLink";
 import Image from "next/image";
 import { usePathname } from "next/navigation";
 import { useCart } from "@/lib/cart-context";
@@ -66,7 +66,7 @@ export default function Navbar() {
       }`}
     >
       {/* ── Logo ─────────────────────────────────────── */}
-      <Link href={`/${lang}`} className="flex items-center gap-1 group">
+      <SiteLink href={`/${lang}`} className="flex items-center gap-1 group">
         <Image
           src="/optimized/logo.webp"
           alt="Oday Tourism Logo"
@@ -81,7 +81,7 @@ export default function Navbar() {
           <span className={`text-base md:text-lg leading-none ${useDark ? "text-[#111]" : "text-white"}`} style={{ fontFamily: "'Manrope', sans-serif", fontWeight: 600 }}>Oday Tourism</span>
           <span className={`text-[8px] md:text-[10px] uppercase tracking-[2.4px] ${useDark ? "text-[#555]" : "text-white/80"}`} style={{ fontFamily: "'Manrope', sans-serif", fontWeight: 400 }}>Travel Services</span>
         </div>
-      </Link>
+      </SiteLink>
 
       {/* ── Center Nav Pill (desktop) ─────────────────── */}
       <div
@@ -94,7 +94,7 @@ export default function Navbar() {
         {navLinks.map((link) => {
           const isActive = pathname === link.href;
           return (
-            <Link
+            <SiteLink
               key={link.href}
               href={link.href}
               className={`relative px-5 py-2 rounded-full text-[13.5px] font-medium transition-all duration-300 ${
@@ -108,7 +108,7 @@ export default function Navbar() {
               }`}
             >
               {link.label}
-            </Link>
+            </SiteLink>
           );
         })}
       </div>
@@ -190,7 +190,7 @@ export default function Navbar() {
         >
           <div className="flex flex-col gap-1">
             {navLinks.map((link) => (
-              <Link
+              <SiteLink
                 key={link.href}
                 href={link.href}
                 onClick={closeMobile}
@@ -201,7 +201,7 @@ export default function Navbar() {
                 }`}
               >
                 {link.label}
-              </Link>
+              </SiteLink>
             ))}
           </div>
           <LanguageSwitcher

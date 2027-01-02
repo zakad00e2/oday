@@ -1,10 +1,7 @@
 import { AIRLINES, NATIONALITY_OPTIONS } from "./airport-config";
 import { broadcastUnauthorizedSession, createAuthorizedHeaders } from "./auth-service";
 import { SECURITY_APPROVAL_DEMO, SECURITY_APPROVAL_DEMO_API_ORIGIN } from "./security-approval-demo";
-
-export const SECURITY_APPROVAL_API_BASE =
-  process.env.NEXT_PUBLIC_SECURITY_APPROVAL_API_BASE ??
-  "https://oday-tourisim-production.up.railway.app/security-approval";
+import { KASHIER_CHECKOUT_ORIGIN, SECURITY_APPROVAL_API_BASE } from "./security-approval-routes";
 
 const apiKeyAliases = new Map([
   ["iraqi-document", "IRAQ_DOCUMENT"],
@@ -221,6 +218,8 @@ export function approvalPassportIssue(file: Pick<File, "type" | "size"> | null):
 
 export type ApprovalServiceType = "24h" | "72h";
 
+export type ApprovalHostedCheckout = { sessionUrl: string; trackingToken?: string };
+
 export interface ApprovalCheckoutInput {
   nationalityKey: string;
   airlineKey: string;
@@ -243,6 +242,13 @@ export interface ApprovalCheckoutInput {
 export async function startApprovalCheckout(
   input: ApprovalCheckoutInput, idempotencyKey: string, signal?: AbortSignal,
 ): Promise<string> {
+  const session = await createApprovalPayment(input, idempotencyKey, signal);
+  return session.sessionUrl;
+}
+
+export async function createApprovalPayment(
+  input: ApprovalCheckoutInput, idempotencyKey: string, signal?: AbortSignal,
+): Promise<ApprovalHostedCheckout> {
   const body = new FormData();
   const fields = {
     nationality: toApiKey(input.nationalityKey),
@@ -269,7 +275,7 @@ export async function startApprovalCheckout(
   if (input.extraPassport) body.set("passport_extra", input.extraPassport);
 
   const timeout = AbortSignal.timeout(45_000);
-  const payload = await requestJson<{ sessionUrl?: unknown }>("/requests", {
+  const payload = await requestJson<{ sessionUrl?: unknown; trackingToken?: unknown }>("/requests", {
     method: "POST",
     headers: { "Idempotency-Key": idempotencyKey },
     body,
@@ -279,9 +285,9 @@ export async function startApprovalCheckout(
   const sessionUrl = payload?.sessionUrl;
   const url = typeof sessionUrl === "string" && URL.canParse(sessionUrl) ? new URL(sessionUrl) : null;
   if (!url || url.username || url.password) throw new Error("Invalid Kashier checkout URL");
-  const isHosted = url.origin === "https://payments.kashier.io" && (
+  const isHosted = url.origin === KASHIER_CHECKOUT_ORIGIN && (
     /^\/session\/[\w-]+\/?$/.test(url.pathname) ||
-    (/^\/sessions\/[\w-]+\/?$/.test(url.pathname) && url.hash.length > 1)
+    (/^\/sessions\/[\w-]+\/?$/.test(url.pathname) && /^#kcs_(?:test|live)_[\w-]+$/.test(url.hash))
   );
   const isLocalDemo = SECURITY_APPROVAL_DEMO && typeof window !== "undefined" &&
     ["localhost", "127.0.0.1"].includes(window.location.hostname) &&
@@ -289,7 +295,10 @@ export async function startApprovalCheckout(
   if (!isHosted && !isLocalDemo) {
     throw new Error("Invalid Kashier checkout URL");
   }
-  return url.href;
+  const trackingToken = payload?.trackingToken;
+  return typeof trackingToken === "string" && isApprovalTrackingToken(trackingToken)
+    ? { sessionUrl: url.href, trackingToken }
+    : { sessionUrl: url.href };
 }
 
 const approvalPaymentStatuses = ["pending", "paid", "failed", "expired"] as const;
@@ -301,6 +310,15 @@ export function isApprovalPaymentStatus(status: unknown): status is ApprovalPaym
 
 export function isApprovalTrackingToken(token: string): boolean {
   return /^[A-Za-z0-9_-]{32,128}$/.test(token);
+}
+
+export function getApprovalTokenFromReturnUrl(value: unknown, currentOrigin: string): string | null {
+  if (typeof value !== "string" || !URL.canParse(value, currentOrigin)) return null;
+  const url = new URL(value, currentOrigin);
+  // Older test sessions use the production merchantRedirect. Keep the status page on the current site.
+  if (url.username || url.password || ![currentOrigin, "https://www.odaytourism.com", "https://odaytourism.com"].includes(url.origin)) return null;
+  const token = /^\/(?:ar|en)\/airport-coordination\/payment\/([^/]+)\/?$/.exec(url.pathname)?.[1];
+  return token && isApprovalTrackingToken(token) ? token : null;
 }
 
 export async function getApprovalPaymentStatus(token: string, signal?: AbortSignal): Promise<ApprovalPaymentStatus> {

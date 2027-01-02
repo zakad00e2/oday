@@ -57,6 +57,10 @@
 
 ‫البريد الإلكتروني اختياري في نموذج الموافقات. دليل البدء السريع يدرج ⁦`customer.email`⁩ ضمن البيانات المطلوبة، ومرجع إنشاء الجلسة يربط بيانات العميل بحفظ البطاقة. اختبروا إنشاء جلسة دفع لمرة واحدة من طلب بلا بريد مع تعطيل حفظ البطاقة. إذا رفضت كاشير الطلب، شاركوا استجابة التحقق لتحديد ما يحتاجه النموذج. [دليل البدء السريع](https://developers.kashier.io/docs/get-started/quickstart) [مرجع إنشاء الجلسة](https://developers.kashier.io/docs/api-reference/payment-sessions/createPaymentSession)‬
 
+### ‫الدفع بالبطاقة و⁦Apple Pay⁩‬
+
+- ‫البطاقة و⁦Apple Pay⁩ يفتحان جلسة ⁦Kashier⁩ المستضافة بالدولار. الجلسة تستخدم لون العلامة من ⁦`brandColor`⁩. تحقّقوا من ظهور ⁦Apple Pay⁩ مع حساب التاجر وجلسة الدولار على جهاز يدعمها. [توثيق Apple Pay](https://developers.kashier.io/docs/accept-payments/apple-pay#kashier-hosted-checkout-page)‬
+
 ### ‫قراءة حالة الدفع ⁦`GET /payments/:trackingToken`⁩‬
 
 ‫أعيدوا كائناً يحوي ⁦`status`⁩ فقط. تجاهلوا رموز النجاح القادمة من المتصفح عند تحديد الحالة. أرجعوا ⁦`404`⁩ للرمز غير الصالح أو غير المعروف و⁦`Cache-Control: no-store`⁩ لجميع استجابات الحالة. احجبوا رمز المتابعة من سجلات الطلبات والتحليلات قدر الإمكان.‬

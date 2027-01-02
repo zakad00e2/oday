@@ -18,6 +18,8 @@ const {
   normalizeApprovalKey,
   SecurityApprovalServiceError,
   startApprovalCheckout,
+  createApprovalPayment,
+  getApprovalTokenFromReturnUrl,
   getApprovalPaymentStatus,
   listApprovalRequests,
   getApprovalPassport,
@@ -189,6 +191,26 @@ test("checkout preserves the session credential in the current Kashier URL forma
   assert.equal(await startApprovalCheckout(checkoutInput, "attempt-1"), currentUrl);
 });
 
+test("embedded checkout accepts an optional server tracking reference without changing the hosted URL", async (t) => {
+  const responses = [{ sessionUrl, trackingToken }, { sessionUrl }, { sessionUrl, trackingToken: "../status" }];
+  mockRequests(t, () => Response.json(responses.shift()));
+  assert.deepEqual(await createApprovalPayment(checkoutInput, "attempt-1"), { sessionUrl, trackingToken });
+  assert.deepEqual(await createApprovalPayment(checkoutInput, "attempt-2"), { sessionUrl });
+  assert.deepEqual(await createApprovalPayment(checkoutInput, "attempt-3"), { sessionUrl });
+});
+
+test("embedded checkout recovers only valid tracking tokens from known return URLs", () => {
+  const preview = "https://preview.example";
+  const path = `/ar/airport-coordination/payment/${trackingToken}`;
+  assert.equal(getApprovalTokenFromReturnUrl(`${preview}${path}?paymentStatus=SUCCESS`, preview), trackingToken);
+  assert.equal(getApprovalTokenFromReturnUrl(`https://www.odaytourism.com${path}`, preview), trackingToken);
+  assert.equal(getApprovalTokenFromReturnUrl(path, preview), trackingToken);
+  assert.equal(getApprovalTokenFromReturnUrl(`https://unrelated.example${path}`, preview), null);
+  assert.equal(getApprovalTokenFromReturnUrl(`${preview}/ar/different/${trackingToken}`, preview), null);
+  assert.equal(getApprovalTokenFromReturnUrl(`${preview}${path}/extra`, preview), null);
+  assert.equal(getApprovalTokenFromReturnUrl(`${preview}/ar/airport-coordination/payment/short`, preview), null);
+});
+
 test("checkout rejects invalid hosted URLs, and distinguishes a changed quote from other conflicts", async (t) => {
   const responseUrls = [
     "http://payments.kashier.io/session/123",
@@ -196,6 +218,8 @@ test("checkout rejects invalid hosted URLs, and distinguishes a changed quote fr
     "https://user@payments.kashier.io/session/123",
     "https://payments.kashier.io/another-page",
     "https://payments.kashier.io/sessions/checkout-123",
+    "https://payments.kashier.io/sessions/checkout-123#anything",
+    "https://payments.kashier.io/sessions/checkout-123#kcs_test_",
     "http://localhost:3101/demo-kashier/session/dummy",
   ];
   const invalidUrlCount = responseUrls.length;

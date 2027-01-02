@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, useEffect, useMemo, useRef, type CSSProperties } from "react";
-import { CreditCard, LoaderCircle } from "lucide-react";
+import { CreditCard } from "lucide-react";
+import SecurityApprovalCheckout from "@/components/SecurityApprovalCheckout";
 import { useI18n } from "@/lib/i18n/dictionary-context";
 import Link from "next/link";
 import PhoneInput, { getCountries, getCountryCallingCode, isPossiblePhoneNumber, type Country } from "react-phone-number-input";
@@ -11,9 +12,11 @@ import "react-phone-number-input/style.css";
 import {
     APPROVAL_PASSPORT_ACCEPT,
     approvalPassportIssue,
+    createApprovalPayment,
     listApprovalCatalog,
     SecurityApprovalServiceError,
-    startApprovalCheckout,
+    type ApprovalCheckoutInput,
+    type ApprovalHostedCheckout,
     type ApprovalCatalogEntry,
     type ApprovalCatalogKind,
     type ApprovalServiceType,
@@ -329,6 +332,8 @@ export default function AirportCoordination() {
     const [errors, setErrors] = useState<FormErrors>({});
     const [loading, setLoading] = useState(false);
     const [checkoutError, setCheckoutError] = useState("");
+    const [checkout, setCheckout] = useState<ApprovalCheckoutInput | null>(null);
+    const [hostedSession, setHostedSession] = useState<ApprovalHostedCheckout | null>(null);
     const checkoutController = useRef<AbortController | null>(null);
     const checkoutAttempt = useRef<{ key: string; fields: string; passport: File; extraPassport: File | null } | null>(null);
 
@@ -424,7 +429,7 @@ export default function AirportCoordination() {
     }
 
     /* ─── Submit ───────────────────────────────────────────────── */
-    async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
+    function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
         e.preventDefault();
         if (checkoutController.current) return;
         const emailInput = e.currentTarget.elements.namedItem("email") as HTMLInputElement;
@@ -434,7 +439,9 @@ export default function AirportCoordination() {
             return;
         }
 
-        const fields = {
+        setCheckoutError("");
+        setHostedSession(null);
+        setCheckout({
             nationalityKey: nationalityId,
             airlineKey: selectedAirline.key,
             customAirlineName: selectedAirline.key === "other" ? customAirlineName.trim() : "",
@@ -449,7 +456,14 @@ export default function AirportCoordination() {
             notes: notes.trim(),
             lang,
             expectedAmount: total.toFixed(2),
-        };
+            passport,
+            extraPassport,
+        });
+    }
+
+    async function handlePayment() {
+        if (!checkout || checkoutController.current) return;
+        const { passport, extraPassport = null, ...fields } = checkout;
         const fieldSnapshot = JSON.stringify(fields);
         const controller = new AbortController();
         checkoutController.current = controller;
@@ -461,15 +475,17 @@ export default function AirportCoordination() {
                 checkoutAttempt.current.extraPassport !== extraPassport) {
                 checkoutAttempt.current = { key: crypto.randomUUID(), fields: fieldSnapshot, passport, extraPassport };
             }
-            const sessionUrl = await startApprovalCheckout(
-                { ...fields, passport, extraPassport }, checkoutAttempt.current.key, controller.signal,
+            const session = await createApprovalPayment(
+                checkout, checkoutAttempt.current.key, controller.signal,
             );
-            if (!controller.signal.aborted) window.location.assign(sessionUrl);
+            if (controller.signal.aborted) return;
+            setHostedSession(session);
         } catch (error) {
             if (controller.signal.aborted) return;
             const serviceError = error instanceof SecurityApprovalServiceError ? error : null;
             if (serviceError?.code === "PRICE_CHANGED" || serviceError?.code === "OPTION_UNAVAILABLE") {
                 checkoutAttempt.current = null;
+                setCheckout(null);
                 nationalities.retry();
                 airlines.retry();
                 setCheckoutError(serviceError.code === "PRICE_CHANGED" ? t(
@@ -1096,13 +1112,13 @@ export default function AirportCoordination() {
                                         disabled={loading || !agreedToPolicies}
                                         className="flex w-full items-center justify-center gap-2.5 rounded-xl bg-sky-700 px-6 py-3 text-sm font-bold text-white shadow-sm transition-colors hover:bg-sky-800 disabled:bg-slate-400"
                                     >
-                                        {loading ? <LoaderCircle className="size-5 animate-spin" aria-hidden="true" /> : <CreditCard className="size-5" aria-hidden="true" />}
-                                        {loading ? t("جارٍ تجهيز الدفع…", "Preparing checkout…") : t("المتابعة للدفع", "Continue to payment")}
+                                        <CreditCard className="size-5" aria-hidden="true" />
+                                        {t("المتابعة للدفع", "Continue to payment")}
                                     </button>
                                     <p className="text-center text-xs leading-snug text-slate-600">
-                                        {t("ستنتقل إلى صفحة الدفع لإتمام طلبك.", "You’ll continue to the hosted checkout to pay.")}
+                                        {t("راجع الإجمالي واختر طريقة الدفع.", "Review your total and choose a payment method.")}
                                     </p>
-                                    {checkoutError && <p className="text-sm font-medium text-red-700" role="alert">{checkoutError}</p>}
+                                    {checkoutError && !checkout && <p className="text-sm font-medium text-red-700" role="alert">{checkoutError}</p>}
                                 </div>
 
                                 {/* Important Notes */}
@@ -1150,7 +1166,23 @@ export default function AirportCoordination() {
                     </fieldset>
                 </form>
             </div>
-
+            {checkout && (
+                <SecurityApprovalCheckout
+                    lang={lang}
+                    serviceType={checkout.serviceType}
+                    basePrice={basePrice}
+                    airlineFee={extraFee}
+                    total={checkout.expectedAmount}
+                    loading={loading}
+                    error={checkoutError}
+                    hostedSession={hostedSession}
+                    onPay={() => void handlePayment()}
+                    onClose={() => {
+                        setCheckout(null);
+                        setHostedSession(null);
+                    }}
+                />
+            )}
         </section>
     );
 }

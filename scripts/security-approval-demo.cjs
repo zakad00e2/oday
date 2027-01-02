@@ -6,6 +6,7 @@ const { createServer } = require("node:http");
 const WEB_PORT = 3100;
 const API_PORT = 3101;
 const WEB = `http://localhost:${WEB_PORT}`;
+const webOrigins = [WEB, `http://127.0.0.1:${WEB_PORT}`];
 const API = `http://localhost:${API_PORT}`;
 const approvals = "/security-approval";
 const checkoutPath = "/demo-kashier/session/";
@@ -26,6 +27,10 @@ const airlines = [
 const requests = new Map();
 const attempts = new Map();
 const sessions = new Map();
+
+function checkoutResponse(token) {
+  return { sessionUrl: API + checkoutPath + token, trackingToken: token };
+}
 
 function json(response, status, body) {
   response.writeHead(status, { "Content-Type": "application/json" });
@@ -61,7 +66,7 @@ async function createRequest(request, response) {
   const existing = attempts.get(attempt);
   if (existing) {
     request.resume();
-    return json(response, 200, { sessionUrl: API + checkoutPath + existing });
+    return json(response, 200, checkoutResponse(existing));
   }
 
   const form = await (await readBody(request, API, 2 * maxPassportBytes + 65536)).formData();
@@ -98,7 +103,7 @@ async function createRequest(request, response) {
   })));
   // The second check covers simultaneous uploads with the same key.
   const duplicate = attempts.get(attempt);
-  if (duplicate) return json(response, 200, { sessionUrl: API + checkoutPath + duplicate });
+  if (duplicate) return json(response, 200, checkoutResponse(duplicate));
 
   const token = randomBytes(32).toString("base64url");
   const lang = field("lang") === "en" ? "en" : "ar";
@@ -127,17 +132,21 @@ async function createRequest(request, response) {
   requests.set(id, entry);
   sessions.set(token, entry);
   attempts.set(attempt, token);
-  json(response, 201, { sessionUrl: API + checkoutPath + token });
+  json(response, 201, checkoutResponse(token));
 }
 
-function renderCheckout(response, token, entry) {
+function renderCheckout(response, token, entry, parentOrigin) {
   const ar = entry.lang === "ar";
   const copy = (arabic, english) => ar ? arabic : english;
   const title = copy("محاكاة الدفع عبر كاشير", "Kashier payment simulation");
-  const returnUrl = `${WEB}/${entry.lang}/airport-coordination/payment/${token}`;
+  const returnUrl = `${parentOrigin ?? WEB}/${entry.lang}/airport-coordination/payment/${token}`;
+  const nonce = randomBytes(16).toString("base64");
+  const frameMessage = entry.row.payment_status === "pending"
+    ? { message: "contentLoaded" }
+    : { message: "urlRedirection", params: { redirectUrl: returnUrl, redirectMethod: "get" } };
   response.writeHead(200, {
     "Content-Type": "text/html; charset=utf-8",
-    "Content-Security-Policy": `default-src 'none'; style-src 'unsafe-inline'; form-action 'self' ${WEB}; base-uri 'none'; frame-ancestors 'none'`,
+    "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; form-action 'self' ${webOrigins.join(" ")}; base-uri 'none'; frame-ancestors ${webOrigins.join(" ")}`,
     "Referrer-Policy": "same-origin",
   });
   response.end(`<!doctype html>
@@ -161,20 +170,21 @@ function renderCheckout(response, token, entry) {
     <body><main>
       <h1>${title}</h1>
       <p>${copy("اختر نتيجة للتجربة. لن يُخصم أي مبلغ.", "Choose a test result. No money will be charged.")}</p>
-      <bdi dir="ltr">${entry.row.amount} USD</bdi>
+      <bdi dir="ltr">${entry.row.amount} ${entry.row.currency}</bdi>
       ${entry.row.payment_status === "pending" ? `<form method="post">
         <button name="result" value="paid">${copy("محاكاة دفع ناجح", "Simulate successful payment")}</button>
         <button name="result" value="failed">${copy("محاكاة دفع فاشل", "Simulate failed payment")}</button>
+        ${parentOrigin ? `<input type="hidden" name="parent_origin" value="${parentOrigin}">` : ""}
       </form>` : ""}
-      <p><a href="${returnUrl}">${copy("عرض حالة الطلب", "View request status")}</a></p>
-    </main></body></html>`);
+      <p><a href="${returnUrl}"${parentOrigin ? ' target="_top"' : ""}>${copy("عرض حالة الطلب", "View request status")}</a></p>
+    </main>${parentOrigin ? `<script nonce="${nonce}">window.parent.postMessage(${JSON.stringify(frameMessage)}, ${JSON.stringify(parentOrigin)});</script>` : ""}</body></html>`);
 }
 
 const server = createServer(async (request, response) => {
   response.setHeader("Cache-Control", "no-store");
   response.setHeader("X-Content-Type-Options", "nosniff");
   const { origin } = request.headers;
-  if (origin && ![WEB, API, `http://127.0.0.1:${WEB_PORT}`].includes(origin)) {
+  if (origin && origin !== API && !webOrigins.includes(origin)) {
     return json(response, 403, { message: "This service is for the local demo" });
   }
   if (origin) {
@@ -207,12 +217,19 @@ const server = createServer(async (request, response) => {
       const token = path.slice(checkoutPath.length);
       const entry = sessions.get(token);
       if (!entry) return json(response, 404, { message: "Demo session not found" });
-      if (method === "GET") return renderCheckout(response, token, entry);
+      if (method === "GET") {
+        const referrer = request.headers.referer;
+        const referrerOrigin = referrer && URL.canParse(referrer) ? new URL(referrer).origin : null;
+        const parentOrigin = request.headers["sec-fetch-dest"] === "iframe" && webOrigins.includes(referrerOrigin) ? referrerOrigin : null;
+        return renderCheckout(response, token, entry, parentOrigin);
+      }
       if (method === "POST") {
         const form = await (await readBody(request, API, 8192)).formData();
         const result = form.get("result");
         if (!["paid", "failed"].includes(result)) return json(response, 422, { message: "Choose a simulation result" });
         if (entry.row.payment_status === "pending") entry.row.payment_status = result;
+        const parentOrigin = form.get("parent_origin");
+        if (webOrigins.includes(parentOrigin)) return renderCheckout(response, token, entry, parentOrigin);
         response.writeHead(303, { Location: `${WEB}/${entry.lang}/airport-coordination/payment/${token}` });
         return response.end();
       }
