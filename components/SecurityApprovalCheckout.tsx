@@ -10,7 +10,7 @@ import type { ApprovalHostedCheckout, ApprovalServiceType } from "@/lib/security
 type Method = "card" | "apple-pay";
 
 export default function SecurityApprovalCheckout({
-    lang, basePrice, airlineFee, total, serviceType, loading, error, hostedSession, onClose, onPay,
+    lang, basePrice, airlineFee, total, serviceType, loading, error, retryPayment, hostedSession, onClose, onPay,
 }: {
     lang: "ar" | "en";
     basePrice: number;
@@ -19,6 +19,7 @@ export default function SecurityApprovalCheckout({
     serviceType: ApprovalServiceType;
     loading: boolean;
     error: string;
+    retryPayment: boolean;
     hostedSession: ApprovalHostedCheckout | null;
     onClose: () => void;
     onPay: () => void;
@@ -36,6 +37,7 @@ export default function SecurityApprovalCheckout({
     }, []);
 
     const amount = formatPrice(Number(total), lang);
+    const continueLabel = retryPayment ? t("إعادة المحاولة", "Retry") : t("المتابعة للدفع", "Continue to payment");
     const choices = [
         { id: "card", label: t("بطاقة بنكية", "Bank card"), detail: "Visa · Mastercard · Meeza" },
         { id: "apple-pay", label: "Apple Pay", detail: t("عبر كاشير على جهاز يدعم الخدمة", "Via Kashier on an eligible device") },
@@ -108,7 +110,7 @@ export default function SecurityApprovalCheckout({
                         {error && <p role="alert" className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
                         <button type="submit" disabled={loading} className="mt-5 flex min-h-12 w-full items-center justify-center gap-2.5 rounded-xl bg-sky-800 px-4 py-3 text-sm font-bold text-white transition-colors hover:bg-sky-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700 disabled:opacity-65">
                             {loading ? <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <Arrow className="size-4" aria-hidden="true" />}
-                            {loading ? t("جارٍ تجهيز الدفع…", "Preparing payment…") : t("المتابعة للدفع", "Continue to payment")}
+                            {loading ? t("جارٍ تجهيز الدفع…", "Preparing payment…") : continueLabel}
                         </button>
                         <p className="mt-3 flex items-center justify-center gap-2 text-center text-xs leading-relaxed text-slate-600">
                             <LockKeyhole className="size-3.5 shrink-0" aria-hidden="true" />

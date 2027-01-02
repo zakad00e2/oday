@@ -332,6 +332,7 @@ export default function AirportCoordination() {
     const [errors, setErrors] = useState<FormErrors>({});
     const [loading, setLoading] = useState(false);
     const [checkoutError, setCheckoutError] = useState("");
+    const [retryPayment, setRetryPayment] = useState(false);
     const [checkout, setCheckout] = useState<ApprovalCheckoutInput | null>(null);
     const [hostedSession, setHostedSession] = useState<ApprovalHostedCheckout | null>(null);
     const checkoutController = useRef<AbortController | null>(null);
@@ -440,6 +441,7 @@ export default function AirportCoordination() {
         }
 
         setCheckoutError("");
+        setRetryPayment(false);
         setHostedSession(null);
         setCheckout({
             nationalityKey: nationalityId,
@@ -468,6 +470,7 @@ export default function AirportCoordination() {
         const controller = new AbortController();
         checkoutController.current = controller;
         setCheckoutError("");
+        setRetryPayment(false);
         setLoading(true);
         try {
             if (checkoutAttempt.current?.fields !== fieldSnapshot ||
@@ -501,6 +504,9 @@ export default function AirportCoordination() {
                 setCheckoutError(t("أرفق المستندات بصيغة JPG أو PNG أو PDF.", "Attach documents in JPG, PNG, or PDF format."));
             } else if (serviceError?.status === 429) {
                 setCheckoutError(t("تم تجاوز عدد المحاولات. انتظر دقيقة ثم حاول مجدداً.", "Too many attempts. Wait a minute and try again."));
+            } else if (serviceError?.status === 502 && serviceError.code === "PAYMENT_UNAVAILABLE") {
+                setRetryPayment(true);
+                setCheckoutError(t("تعذّر تجهيز جلسة الدفع. أعد المحاولة للطلب نفسه.", "The payment session couldn't be created. Retry this same request."));
             } else if (serviceError?.code === "REQUEST_IN_PROGRESS") {
                 setCheckoutError(t("محاولتك قيد المعالجة. انتظر قليلاً ثم حاول مجدداً.", "Your request is being processed. Wait a moment and try again."));
             } else if (serviceError && [404, 405, 501, 503].includes(serviceError.status)) {
@@ -1175,6 +1181,7 @@ export default function AirportCoordination() {
                     total={checkout.expectedAmount}
                     loading={loading}
                     error={checkoutError}
+                    retryPayment={retryPayment}
                     hostedSession={hostedSession}
                     onPay={() => void handlePayment()}
                     onClose={() => {
